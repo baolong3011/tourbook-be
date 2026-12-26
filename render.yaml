@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: tourbook-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /up
+    autoDeployTrigger: "off"
+    envVars:
+      - key: APP_NAME
+        value: TourBook
+      - key: APP_URL
+        sync: false
+      - key: FRONTEND_URL
+        value: https://tourbook-web-three.vercel.app
+      - key: APP_KEY
+        sync: false
+      - key: DB_HOST
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: LOG_LEVEL
+        value: warning
+      - key: SEPAY_CUSTOMERS_ENABLED
+        value: "false"
+      - key: SEPAY_WEBHOOK_ONLY
+        value: "false"

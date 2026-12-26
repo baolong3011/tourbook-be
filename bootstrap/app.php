@@ -10,6 +10,13 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        then: static function () {
+            // Public media must not start sessions or write session cookies.
+            \Illuminate\Support\Facades\Route::get('/storage/{folder}/{file}',
+                [\App\Http\Controllers\UploadController::class, 'show'])
+                ->where('folder', 'tours|hotels|users|reviews')
+                ->where('file', '[a-f0-9-]{36}\.(jpg|png|webp|gif)');
+        },
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->redirectGuestsTo(fn ($request) => $request->is('api/*') ? null : '/');

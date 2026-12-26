@@ -23,6 +23,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        \Illuminate\Support\Facades\Mail::extend('gmail_api',
+            static fn (array $config) => new \App\Services\GmailTransport($config)
+        );
         // Web requests share the Next.js server's IP. Give each account its own limit.
         RateLimiter::for('account', function (Request $request) {
             $login = $request->is('api/v1/auth/login');

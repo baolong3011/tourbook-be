@@ -20,13 +20,17 @@ def get_engine() -> Engine:
             URL.create("mysql+pymysql", username=settings.DB_USER, password=settings.DB_PASSWORD,
                        host=settings.DB_HOST, port=settings.DB_PORT, database=settings.DB_NAME),
             connect_args={"ssl":ssl.create_default_context(), "charset":"utf8mb4",
-                          "connect_timeout":8, "read_timeout":15,
-                          "init_command":"SET SESSION TRANSACTION READ ONLY"},
+                          "connect_timeout":12, "read_timeout":20},
             pool_size=3, max_overflow=1, hide_parameters=True,
             pool_pre_ping=True,   # auto reconnect nếu connection dropped
             pool_recycle=3600,    # recycle sau 1 giờ
             echo=False,
         )
+        from sqlalchemy import event
+        @event.listens_for(_engine, "before_cursor_execute")
+        def select_only(conn, cursor, statement, parameters, context, executemany):
+            if not statement.lstrip().upper().startswith(("SELECT ", "SELECT\n", "SHOW ", "DESCRIBE ", "DESCRIBE\t")):
+                raise RuntimeError("Read-only queries")
     return _engine
 
 

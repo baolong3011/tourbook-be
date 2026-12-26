@@ -25,7 +25,9 @@ async def lifespan(app):
                 raise ValueError(method)
             print("Verified",method,len(result["data"]))
     except Exception as exc:
-        raise RuntimeError("Model startup failed: "+type(exc).__name__) from None
+        args=getattr(exc,"orig",exc).args
+        code=args[0] if args and isinstance(args[0],int) else 0
+        raise RuntimeError(f"Startup {type(exc).__name__} code {code}") from None
     yield
     get_engine().dispose()
 

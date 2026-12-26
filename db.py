@@ -17,7 +17,7 @@ def get_engine() -> Engine:
     global _engine
     if _engine is None:
         _engine = create_engine(
-            URL.create("mysql+pymysql", username=settings.DB_USER, password=settings.DB_PASSWORD,
+            URL.create("mysql+pymysql", username=settings.DB_USER.strip(), password=settings.DB_PASSWORD.strip(),
                        host=settings.DB_HOST, port=settings.DB_PORT, database=settings.DB_NAME),
             connect_args={"ssl":ssl.create_default_context(), "charset":"utf8mb4",
                           "connect_timeout":12, "read_timeout":20},

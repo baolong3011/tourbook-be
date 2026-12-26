@@ -16,10 +16,15 @@ if len(token)<32 or not os.environ["DB_HOST"].endswith(".tidbcloud.com"):
 async def lifespan(app):
     if not os.getenv("DB_USER") or not os.getenv("DB_PASSWORD"):
         raise RuntimeError("Set DB_USER and DB_PASSWORD in Render")
+    stage="connect"
     try:
+        if not os.getenv("DB_USER").strip().count("."):
+            raise RuntimeError("UsernamePrefixMissing")
         with get_engine().connect() as conn:
+            stage="read"
             uid=conn.scalar(text("SELECT user_id FROM user_interactions GROUP BY user_id ORDER BY COUNT(*) DESC LIMIT 1"))
         for method in ("cbf","cf","hybrid","semantic","hybrid_semantic"):
+            stage=method
             result=recommend(uid,5,method,"switch",None)
             if not result.get("success") or len(result["data"])!=5:
                 raise ValueError(method)
@@ -27,7 +32,8 @@ async def lifespan(app):
     except Exception as exc:
         args=getattr(exc,"orig",exc).args
         code=args[0] if args and isinstance(args[0],int) else 0
-        raise RuntimeError(f"Startup {type(exc).__name__} code {code}") from None
+        tags=[t for t in ("access denied","ip address","allowlist","blocked","not allowed","cluster","not found","prefix","username","password","tls","ssl","disabled","connection","quota","invalid","unsupported","database","permission","proxy","limit","expired","user","authentication","denied","secure","timeout","branch","not exist","endpoint","unavailable","network","refused","tenant","whitelist","certificate") if t in str(exc).lower()]
+        raise RuntimeError(f"Startup {stage} {type(exc).__name__} code {code} {tags}") from None
     yield
     get_engine().dispose()
 

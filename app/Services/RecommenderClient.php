@@ -33,7 +33,8 @@ class RecommenderClient
     public function recommendFor(int $userId, int $k = 10, string $method = 'hybrid'): array
     {
         try {
-            $response = Http::timeout($this->timeout)
+            $response = Http::timeout($this->timeout)->withoutRedirecting()
+                ->withToken(config('app.recommender_token'))
                 ->acceptJson()
                 ->get("{$this->baseUrl}/recommend", [
                     'user_id' => $userId,
@@ -73,7 +74,8 @@ class RecommenderClient
     public function similarTours(int $tourId, int $k = 5): array
     {
         try {
-            $response = Http::timeout($this->timeout)
+            $response = Http::timeout($this->timeout)->withoutRedirecting()
+                ->withToken(config('app.recommender_token'))
                 ->acceptJson()
                 ->get("{$this->baseUrl}/similar/{$tourId}", ['k' => $k]);
 
@@ -106,6 +108,10 @@ class RecommenderClient
      */
     public function triggerEmbedding(int $tourId): void
     {
+        // Render only reads stored vectors. Never call a paid embedding service here.
+        if (config('app.recommender_token')) {
+            return;
+        }
         try {
             Http::timeout(2)   // ngắn — server sẽ trả 202 ngay
                 ->acceptJson()

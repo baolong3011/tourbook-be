@@ -29,6 +29,7 @@ return [
     */
     'recommender_url'     => env('RECOMMENDER_URL', 'http://127.0.0.1:8001'),
     'recommender_timeout' => env('RECOMMENDER_TIMEOUT', 3),
+    'recommender_token' => env('RECOMMENDER_TOKEN'),
 
     /*
     |--------------------------------------------------------------------------

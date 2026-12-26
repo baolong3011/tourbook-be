@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Booking;
 use App\Models\Tour;
+use App\Services\BookingApproval;
 use App\Services\Vnpay;
 use App\Services\Sepay;
 use Illuminate\Http\JsonResponse;
@@ -66,6 +67,14 @@ class BookingController extends Controller
         $booking = Booking::with(['user', 'tour.vehicle', 'tour.category', 'selectedHotel', 'customers', 'latestAttempt', 'reviewAttempt'])
                          ->when(!$request->is('api/v1/admin/*'), fn ($q) => $q->byUser($request->user()->id))
                          ->findOrFail($id);
+
+        if ($request->is('api/v1/admin/*')) {
+            if ($booking->payment_method === 'sepay') {
+                $booking->setAttribute('sepay_state', Sepay::state($booking));
+            }
+            $booking->setAttribute('admin_actions', $booking->tour ? BookingApproval::actions($booking, $booking->tour) : []);
+            $booking->setAttribute('admin_history', BookingApproval::history($booking->id));
+        }
 
         return response()->json([
             'success' => true,
@@ -282,69 +291,54 @@ class BookingController extends Controller
     public function update(Request $request, $id)
     {
 
-        $validator = Validator::make($request->all(), [
-            'status' => 'in:pending,confirmed,cancelled,completed,refunded',
-            'payment_status' => 'in:pending,paid,failed,refunded',
-            'payment_method' => 'nullable|string|max:50',
-            'payment_reference' => 'nullable|string|max:255',
-            'notes' => 'nullable|string',
+        $input = $request->validate([
+            'action' => 'sometimes|in:collect,confirm,reject,complete',
+            'reason' => 'nullable|string|max:500',
+            'expected_status' => 'sometimes|string',
+            'expected_payment_status' => 'sometimes|string',
+            'expected_total' => 'sometimes|numeric',
+            'status' => 'sometimes|in:pending,confirmed,cancelled,completed,refunded',
+            'payment_status' => 'sometimes|in:pending,paid,failed,refunded',
         ]);
-
-        if ($validator->fails()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Dữ liệu không hợp lệ',
-                'errors' => $validator->errors()
-            ], 422);
-        }
-
         $tourId = Booking::findOrFail($id)->tour_id;
-        $change = DB::transaction(function () use ($id, $request, $tourId) {
+        $change = DB::transaction(function () use ($id, $request, $input, $tourId) {
             $tour = Tour::lockForUpdate()->findOrFail($tourId);
             $booking = Booking::lockForUpdate()->findOrFail($id);
             $old = $booking->status;
-            $new = $request->status ?? $old;
-            if ($booking->payment_method === 'vnpay') {
-                foreach (['payment_status', 'payment_method', 'payment_reference'] as $field) {
-                    if ($request->has($field) && $request->input($field) !== $booking->$field) {
-                        return response()->json(['success' => false, 'message' => 'Giao dịch thử nghiệm được cập nhật tự động. Vui lòng tải lại đơn.'], 409);
-                    }
-                }
-                if (in_array($new, ['confirmed', 'completed'], true) && $booking->payment_status !== 'paid') {
-                    return response()->json(['success' => false, 'message' => 'Giao dịch thử nghiệm chưa được xác nhận.'], 409);
-                }
-                if ($new !== $old && ($new === 'refunded' || ($new === 'cancelled' &&
-                    ($booking->payment_status === 'paid' || $booking->latestAttempt?->active())))) {
-                    return response()->json(['success' => false, 'message' => 'Không thể hủy hoặc hoàn tiền khi giao dịch đang mở hoặc đã thanh toán.'], 409);
-                }
-            } elseif ($booking->payment_method === 'sepay') {
-                foreach (['payment_status', 'payment_method', 'payment_reference'] as $field) {
-                    if ($request->has($field) && $request->input($field) !== $booking->$field) {
-                        return response()->json(['success' => false, 'message' => 'SePay tự cập nhật thanh toán.'], 409);
-                    }
-                }
-                if ($old !== $new) {
-                    $paid = $booking->payment_status === 'paid';
-                    $canCancel = !$paid && !$booking->sepayDeadline()->isFuture() && $new === 'cancelled';
-                    if (Sepay::needsReview($booking) || (!$canCancel && !($paid && in_array($new, ['confirmed', 'completed'], true)))) {
-                        return response()->json(['success' => false, 'message' => 'Cần kiểm tra giao dịch SePay trước khi đổi trạng thái.'], 409);
-                    }
-                }
-            } elseif (strtolower(trim((string) $request->payment_method)) === 'sepay') {
-                return response()->json(['success' => false, 'message' => 'Chỉ chọn SePay khi tạo đơn.'], 422);
-            } elseif (strtolower(trim((string) $request->payment_method)) === 'vnpay') {
-                return response()->json(['success' => false, 'message' => 'Không thể đổi đơn sang thanh toán thử nghiệm.'], 422);
+            $payment = $booking->payment_status;
+            $conflict = fn () => response()->json(['success' => false,
+                'message' => 'Thao tác không còn hợp lệ. Hãy tải lại và kiểm tra đơn cùng trạng thái thanh toán.'], 409);
+            if ($request->hasAny(['payment_method', 'payment_reference'])
+                || ($input['expected_status'] ?? $old) !== $old
+                || ($input['expected_payment_status'] ?? $payment) !== $payment
+                || (float) ($input['expected_total'] ?? $booking->total_price) !== (float) $booking->total_price) {
+                return $conflict();
             }
-            $released = ['cancelled', 'refunded'];
-            if (in_array($old, $released, true) && !in_array($new, $released, true)) {
-                $date = $booking->departure_date ?? $tour->departure_date;
-                if (!$date || $tour->remainingSlots($date->toDateString()) < $booking->participants) {
-                    return $this->insufficientSlots();
-                }
+
+            // Accept old clients only when the requested fields describe one legal action.
+            $action = $input['action'] ?? match ($input['status'] ?? $old) {
+                $old => ($input['payment_status'] ?? null) === 'paid' ? 'collect' : null,
+                'confirmed' => 'confirm', 'cancelled' => 'reject', 'completed' => 'complete',
+                default => null,
+            };
+            if (!in_array($action, BookingApproval::actions($booking, $tour), true)) {
+                return $conflict();
             }
-            $booking->update($request->only([
-                'status', 'payment_status', 'payment_method', 'payment_reference', 'notes',
-            ]));
+            $new = match ($action) {
+                'collect' => $old, 'confirm' => 'confirmed', 'reject' => 'cancelled', 'complete' => 'completed',
+            };
+            $newPayment = $action === 'collect' ? 'paid' : $payment;
+            if (($input['status'] ?? $new) !== $new || ($input['payment_status'] ?? $newPayment) !== $newPayment) {
+                return $conflict();
+            }
+            $reason = $action === 'reject' ? trim($input['reason'] ?? '') : null;
+            if ($reason === '') {
+                return response()->json(['success' => false, 'message' => 'Vui lòng nhập lý do từ chối.'], 422);
+            }
+            $booking->status = $new;
+            $booking->payment_status = $newPayment;
+            BookingApproval::record($booking, $request->user()->id, $action, $reason);
+            $booking->save();
             return [$booking, $old, $new];
         }, 3);
         if ($change instanceof JsonResponse) {
@@ -378,23 +372,9 @@ class BookingController extends Controller
 
     public function destroy($id)
     {
-        $order = Booking::findOrFail($id);
-        if ($order->payment_method === 'sepay') {
-            return response()->json(['success' => false, 'message' => 'Cần giữ đơn SePay để đối soát giao dịch.'], 409);
-        }
-        if ($order->payment_method === 'vnpay') {
-            return response()->json(['success' => false, 'message' => 'Cần giữ đơn thử nghiệm để đối soát giao dịch.'], 409);
-        }
-        $tourId = $order->tour_id;
-        DB::transaction(function () use ($id, $tourId) {
-            Tour::lockForUpdate()->findOrFail($tourId);
-            Booking::lockForUpdate()->findOrFail($id)->delete();
-        }, 3);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Xóa đặt tour thành công'
-        ]);
+        Booking::findOrFail($id);
+        return response()->json(['success' => false,
+            'message' => 'Cần giữ lịch sử đặt tour. Hãy xử lý đơn theo trạng thái hiện tại.'], 409);
     }
 
     public function myBookings(Request $request)

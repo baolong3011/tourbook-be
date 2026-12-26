@@ -10,4 +10,6 @@ else
     php docker/preflight.php
 fi
 apache2ctl -t
+# Do not delay the health endpoint while TiDB opens a connection.
+php docker/booking-history.php &
 exec apache2-foreground

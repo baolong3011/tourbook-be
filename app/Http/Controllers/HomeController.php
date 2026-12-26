@@ -3,11 +3,32 @@
 namespace App\Http\Controllers;
 
 use App\Models\Tour;
+use App\Models\Review;
+use App\Models\User;
 use App\Models\Category;
 use Illuminate\Http\Request;
 
 class HomeController extends Controller
 {
+    public function aboutStats()
+    {
+        $ratings = Review::approved()->whereBetween('rating', [1, 5])
+            ->selectRaw('COUNT(*) AS total, COUNT(CASE WHEN rating >= 4 THEN 1 END) AS positive')
+            ->first();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'customer_accounts' => User::users()->active()->count(),
+                'destinations' => Tour::active()
+                    ->selectRaw("COUNT(DISTINCT NULLIF(TRIM(destination), '')) AS total")
+                    ->value('total'),
+                'ratings' => (int) $ratings->total,
+                'positive_ratings' => (int) $ratings->positive,
+            ],
+        ]);
+    }
+
     /**
      * GET /api/v1/home
      *

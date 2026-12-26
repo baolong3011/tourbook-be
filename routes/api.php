@@ -63,6 +63,7 @@ Route::prefix('v1')->group(function () {
     // Public destinations + home bundle
     Route::get('/destinations', [DestinationController::class, 'index']);
     Route::get('/home', [HomeController::class, 'index']);
+    Route::get('/about-stats', [HomeController::class, 'aboutStats']);
     
     // Public hotel routes
     Route::get('/hotels', [HotelController::class, 'index']);

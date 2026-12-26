@@ -33,6 +33,16 @@ use App\Http\Controllers\SepayController;
 
 // Public routes
 Route::prefix('v1')->group(function () {
+    // User-triggered readiness probe. Render's own /up stays independent of TiDB.
+    Route::get('/ready', static function () {
+        try {
+            \Illuminate\Support\Facades\DB::selectOne('SELECT 1');
+        } catch (\PDOException) {
+            return response()->json(['ready' => false], 503, ['Cache-Control' => 'no-store']);
+        }
+        return response()->json(['ready' => true], 200, ['Cache-Control' => 'no-store']);
+    });
+
     Route::get('/payments/vnpay/ipn', VnpayIpnController::class);
     Route::post('/payments/sepay/webhook', [SepayController::class, 'webhook']);
     

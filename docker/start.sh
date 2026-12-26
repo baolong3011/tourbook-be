@@ -1,7 +1,13 @@
 #!/bin/sh
 set -eu
 cd /var/www/html
-php docker/preflight.php
-php docker/media.php
+# Existing installations must not wait for TiDB before Apache can listen.
+# Only enable this for the first deployment to a new database. media.php
+# already runs preflight before provisioning the public media table.
+if [ "${TOURBOOK_INIT_MEDIA:-0}" = "1" ]; then
+    php docker/media.php
+else
+    php docker/preflight.php
+fi
 apache2ctl -t
 exec apache2-foreground

@@ -119,7 +119,9 @@ class TourController extends Controller
             }
         }
 
-        $tours = $query->paginate($request->get('per_page', 12));
+        // Break ties consistently across separate page requests.
+        $tours = $query->orderByDesc('tours.id')
+            ->paginate($request->get('per_page', 12));
 
         return response()->json([
             'success' => true,

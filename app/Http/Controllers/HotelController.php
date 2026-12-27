@@ -38,7 +38,7 @@ class HotelController extends Controller
         }
 
         $hotels = $query->orderBy('name')
-                       ->paginate($request->get('per_page', 12));
+                       ->paginate($this->pageSize($request, 12));
 
         return response()->json([
             'success' => true,

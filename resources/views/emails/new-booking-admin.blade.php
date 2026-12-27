@@ -107,7 +107,7 @@
                                 <td width="33.33%" style="padding:4px;">
                                     <div style="background-color:#D1FAE5; border-radius:10px; padding:14px; text-align:center;">
                                         <div style="font-size:10px; color:#059669; font-weight:700; text-transform:uppercase; letter-spacing:1px;">Tổng tiền</div>
-                                        <div style="font-size:14px; font-weight:800; color:#059669; margin-top:4px; line-height:1.2;">{{ number_format($booking->total_price / 1000000, 1) }}tr</div>
+                                        <div style="font-size:14px; font-weight:800; color:#059669; margin-top:4px; line-height:1.2;">{{ number_format($booking->total_price, 0, ',', '.') }}đ</div>
                                     </div>
                                 </td>
                                 <td width="33.33%" style="padding:4px;">

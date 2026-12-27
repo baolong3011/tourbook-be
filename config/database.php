@@ -55,6 +55,9 @@ return [
             'charset' => env('DB_CHARSET', 'utf8mb4'),
             'collation' => env('DB_COLLATION', 'utf8mb4_unicode_ci'),
             'timezone' => env('DB_SESSION_TIMEZONE'),
+            // TiDB reads from the start of a REPEATABLE READ transaction even after waiting for a lock,
+            // which would miss the seats just sold. Every write here locks the tour or order first.
+            'isolation_level' => env('DB_ISOLATION_LEVEL', 'READ COMMITTED'),
             'prefix' => '',
             'prefix_indexes' => true,
             'strict' => true,

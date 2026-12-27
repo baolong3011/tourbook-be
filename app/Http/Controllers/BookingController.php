@@ -20,6 +20,8 @@ use Illuminate\Support\Str;
 
 class BookingController extends Controller
 {
+    private const REPEAT_MINUTES = 15;
+
     public function index(Request $request)
     {
         $query = Booking::with(['user', 'tour', 'selectedHotel', 'customers', 'latestAttempt', 'reviewAttempt']);
@@ -54,7 +56,7 @@ class BookingController extends Controller
         $bookings = $query->orderBy('booking_date', 'desc')
                          ->orderByDesc('created_at')
                          ->orderByDesc('id')
-                         ->paginate($request->get('per_page', 15));
+                         ->paginate($this->pageSize($request, 15));
         Sepay::attachStates($bookings->getCollection());
 
         return response()->json([
@@ -165,8 +167,8 @@ class BookingController extends Controller
             // Keep the original endpoint available for older single-contact clients.
             $manifest = $request->routeIs('bookings.passengers');
             $validator = Validator::make($request->all(), [
-                'tour_id' => 'required|exists:tours,id',
-                'selected_hotel_id' => 'nullable|exists:hotels,id',
+                'tour_id' => 'bail|required|numeric|integer|exists:tours,id',
+                'selected_hotel_id' => 'bail|nullable|numeric|integer|exists:hotels,id',
                 'participants' => 'required|integer|min:1|max:10',
                 'total_price' => 'nullable|numeric|min:0',
                 'payment_method' => 'nullable|in:office,vnpay,sepay',
@@ -224,6 +226,15 @@ class BookingController extends Controller
             }
 
             $booking->load(['user', 'tour', 'selectedHotel', 'customers']);
+            if (!$booking->wasRecentlyCreated) {
+                // The first request already sent the emails and was counted.
+                return response()->json([
+                    'success' => true,
+                    'repeated' => true,
+                    'message' => 'Đơn này đã được ghi nhận trước đó. TourBook không tạo thêm đơn mới.',
+                    'data' => $booking,
+                ])->header('Cache-Control', 'private, no-store');
+            }
 
             // Track 'booking' interaction (cho Recommendation System) — silent fail
             if ($booking->user_id) {
@@ -270,6 +281,18 @@ class BookingController extends Controller
     {
         // Every writer locks the same tour before reading the date-specific inventory.
         $tour = Tour::lockForUpdate()->findOrFail($request->tour_id);
+        // Before the date, seat and price checks: the first order may hold the last seats.
+        if ($repeated = $this->repeatedOrder($request)) {
+            if ($repeated->payment_method === 'sepay') {
+                $state = Sepay::state($repeated);
+                if ($state === 'pending') {
+                    $repeated->setAttribute('checkout', Sepay::qrCheckout($repeated));
+                }
+                $repeated->setAttribute('sepay_state', $state);
+            }
+            return $repeated;
+        }
+
         $bookedAt = now();
         $departure = $request->date('departure_date', '!Y-m-d') ?? $tour->departure_date;
         if (!$departure || $departure->lt($bookedAt->copy()->startOfDay())) {
@@ -303,6 +326,11 @@ class BookingController extends Controller
                 'message' => 'Giá tour đã thay đổi. Vui lòng tải lại và kiểm tra tổng tiền.'], 409);
         }
 
+        // Staff can only confirm an order after collecting money, so a free one would never move on.
+        if ($total <= 0) {
+            return response()->json(['success' => false,
+                'message' => 'Tour này chưa có giá. Vui lòng liên hệ TourBook.'], 422);
+        }
         if ($request->payment_method === 'sepay' && ($total < 1 || floor($total) !== $total)) {
             return response()->json(['success' => false, 'message' => 'SePay cần số tiền nguyên dương theo VND.'], 422);
         }
@@ -334,6 +362,38 @@ class BookingController extends Controller
             $booking->setAttribute('checkout', Sepay::qrCheckout($booking));
         }
         return $booking;
+    }
+
+    // The web sends every passenger, so identical content within a few minutes is the same order sent
+    // again after a lost reply or a double click. The locked tour makes simultaneous copies wait here.
+    // Older single-contact clients cannot be told apart from a second group, and VNPAY has its own retry.
+    private function repeatedOrder(Request $request): ?Booking
+    {
+        if (!$request->routeIs('bookings.passengers') || $request->payment_method === 'vnpay') {
+            return null;
+        }
+        // Retyping a name with other spacing, letter case or Unicode form does not make a new traveller.
+        $same = fn ($text) => mb_strtolower(Str::squish(\Normalizer::normalize((string) $text) ?: (string) $text));
+        $people = fn ($rows) => collect($rows)->map(fn ($p) => [
+            $same($p['full_name']), $same($p['email']), preg_replace(['/\D/', '/^84(?=\d{9}$)/'], ['', '0'], (string) $p['phone']),
+            empty($p['date_of_birth']) ? null : substr((string) $p['date_of_birth'], 0, 10),
+        ])->all();
+
+        return Booking::byUser($request->user()->id)
+            ->where('tour_id', $request->tour_id)
+            // Without a chosen date the default is used, and that default may have moved since the first try.
+            ->when($request->filled('departure_date'), fn ($q) => $q->whereDate('departure_date', $request->departure_date))
+            ->where('participants', (int) $request->participants)
+            ->where('payment_method', $request->payment_method ?? 'office')
+            ->where('selected_hotel_id', $request->selected_hotel_id)
+            ->whereIn('status', ['pending', 'confirmed'])
+            ->where('bookings.created_at', '>', now()->subMinutes(self::REPEAT_MINUTES))
+            ->withoutExpiredHold()
+            ->with('customers')->orderByDesc('id')->get()
+            ->first(fn (Booking $order) => $order->special_requests === $request->special_requests
+                && $order->notes === $request->notes
+                && (!$request->filled('total_price') || round((float) $request->total_price, 2) === (float) $order->total_price)
+                && $people($order->customers) === $people($request->customers));
     }
 
     private function insufficientSlots(): JsonResponse
@@ -463,7 +523,7 @@ class BookingController extends Controller
                           ->withExists('review as reviewed')
                           ->byUser($userId)
                           ->orderBy('created_at', 'desc')->orderByDesc('id')
-                          ->paginate($request->get('per_page', 10));
+                          ->paginate($this->pageSize($request, 10));
         Sepay::attachStates($bookings->getCollection());
         foreach ($bookings->getCollection() as $booking) {
             $booking->setAttribute('can_cancel', $booking->canCustomerCancel());

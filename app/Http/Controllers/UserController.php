@@ -29,7 +29,7 @@ class UserController extends Controller
         }
 
         $users = $query->orderBy('created_at', 'desc')
-                       ->paginate($request->get('per_page', 20));
+                       ->paginate($this->pageSize($request, 20));
 
         return response()->json([
             'success' => true,

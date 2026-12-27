@@ -20,16 +20,31 @@ class TourController extends Controller
 
     public function index(Request $request)
     {
+        // category_id and durations accept several choices: "1,3" and "1-3,7-99".
+        $request->validate([
+            'search' => 'nullable|string|max:200',
+            'destination' => 'nullable|string|max:200',
+            'category_id' => ['nullable', 'regex:/^\d{1,9}(,\d{1,9}){0,19}$/D'],
+            'durations' => ['nullable', 'regex:/^\d{1,3}-\d{1,3}(,\d{1,3}-\d{1,3}){0,9}$/D'],
+            'price_min' => 'nullable|numeric',
+            'price_max' => 'nullable|numeric',
+            'duration_min' => 'nullable|numeric',
+            'duration_max' => 'nullable|numeric',
+            'sort' => 'nullable|string',
+            'sort_by' => 'nullable|string',
+            'sort_order' => ['nullable', 'regex:/^(asc|desc)$/iD'],
+            'per_page' => 'nullable|integer|between:1,200',
+        ]);
         $query = Tour::with(['vehicle', 'category', 'hotels', 'creator:id,name,avatar'])
                     ->active();
 
         // Filter by category
         if ($request->has('category_id') && $request->category_id) {
-            $query->byCategory($request->category_id);
+            $query->whereIn('category_id', explode(',', $request->category_id));
         }
 
         // Filter by destination
-        if ($request->has('destination') && $request->destination) {
+        if ($request->filled('destination')) {
             $query->byDestination($request->destination);
         }
 
@@ -58,6 +73,13 @@ class TourController extends Controller
         if ($request->filled('duration_max')) {
             $query->where('duration', '<=', $request->duration_max);
         }
+        if ($request->filled('durations')) {
+            $query->where(function ($q) use ($request) {
+                foreach (explode(',', $request->durations) as $range) {
+                    $q->orWhereBetween('duration', array_map('intval', explode('-', $range)));
+                }
+            });
+        }
 
         // Filter by minimum average rating
         if ($request->filled('rating_min')) {
@@ -68,7 +90,7 @@ class TourController extends Controller
         }
 
         // Search by title or destination
-        if ($request->has('search') && $request->search) {
+        if ($request->filled('search')) {
             $search = $request->search;
             $query->where(function($q) use ($search) {
                 $q->where('title', 'like', "%{$search}%")
@@ -101,8 +123,8 @@ class TourController extends Controller
             }
         } else {
             // Legacy: sort_by + sort_order
-            $sortBy = $request->get('sort_by', 'created_at');
-            $sortOrder = $request->get('sort_order', 'desc');
+            $sortBy = $request->input('sort_by') ?? 'created_at';
+            $sortOrder = $request->input('sort_order') ?? 'desc';
             switch ($sortBy) {
                 case 'price':
                     $query->orderBy('base_price', $sortOrder);
@@ -120,7 +142,7 @@ class TourController extends Controller
 
         // Break ties consistently across separate page requests.
         $tours = $query->orderByDesc('tours.id')
-            ->paginate($request->get('per_page', 12));
+            ->paginate((int) ($request->input('per_page') ?? 12));
 
         return response()->json([
             'success' => true,
@@ -329,8 +351,20 @@ class TourController extends Controller
 
     public function destroy($id)
     {
-        $tour = Tour::findOrFail($id);
-        $tour->delete();
+        // The same lock as booking, so an order cannot appear between the check and the removal.
+        $deleted = DB::transaction(function () use ($id) {
+            $tour = Tour::lockForUpdate()->findOrFail($id);
+            $open = $tour->bookings()->whereIn('status', ['pending', 'confirmed'])
+                ->where(fn ($q) => $q->occupying()->orWhereHas('reviewAttempt'))->exists();
+
+            return !$open && $tour->delete();
+        }, 3);
+        if (!$deleted) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Tour đang có đơn chưa hoàn tất nên chưa thể xóa. Hãy chuyển tour sang ngừng hoạt động để dừng nhận đơn mới.',
+            ], 409);
+        }
 
         return response()->json([
             'success' => true,

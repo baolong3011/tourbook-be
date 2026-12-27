@@ -35,7 +35,10 @@ use App\Http\Controllers\SepayController;
 Route::prefix('v1')->group(function () {
     // User-triggered readiness probe. Render's own /up stays independent of TiDB.
     Route::get('/ready', static function () {
+        // Laravel connects at most twice here, so this answers within about four seconds.
+        ini_set('mysqlnd.net_read_timeout', '2');
         try {
+            \Illuminate\Support\Facades\DB::connection()->getPdo();
             \Illuminate\Support\Facades\DB::selectOne('SELECT 1');
         } catch (\PDOException) {
             return response()->json(['ready' => false], 503, ['Cache-Control' => 'no-store']);

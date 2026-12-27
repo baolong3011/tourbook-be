@@ -2,16 +2,24 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Booking;
 use App\Models\Review;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\DB;
 
 class ReviewController extends Controller
 {
+    private const CONTENT = [
+        'rating' => 'required|numeric|integer|between:1,5',
+        'title' => 'nullable|string|max:255',
+        'comment' => 'required|string|max:2000',
+    ];
+    private const ADMIN_RELATIONS = ['user:id,name,email', 'tour:id,title', 'booking:id,booking_code'];
+
     public function myReviews(Request $request)
     {
         $userId = $request->user()->id;
-        $reviews = Review::with(['tour', 'booking'])
+        $reviews = Review::with(['tour', 'booking' => fn ($q) => $q->where('user_id', $userId)])
                         ->where('user_id', $userId)
                         ->orderBy('created_at', 'desc')
                         ->get();
@@ -30,23 +38,25 @@ class ReviewController extends Controller
 
     public function index(Request $request)
     {
-        $query = $request->is('api/v1/admin/*')
-            ? Review::with(['user', 'tour', 'booking'])
+        $admin = $request->is('api/v1/admin/*');
+        $filters = $request->validate([
+            'tour_id' => 'nullable|integer|min:1',
+            'rating' => 'nullable|integer|between:1,5',
+            'per_page' => 'nullable|integer|between:1,100',
+        ] + ($admin ? ['status' => 'nullable|string|in:pending,approved,rejected'] : []));
+
+        $query = $admin
+            ? Review::with(self::ADMIN_RELATIONS)
             : Review::with(['user:id,name,avatar', 'tour'])->approved();
-
-        // Filter by tour
-        if ($request->has('tour_id')) {
-            $query->where('tour_id', $request->tour_id);
+        foreach (['tour_id', 'rating', 'status'] as $column) {
+            if (isset($filters[$column])) {
+                $query->where($column, $filters[$column]);
+            }
         }
 
-        // Filter by rating
-        if ($request->has('rating')) {
-            $query->byRating($request->rating);
-        }
-
-        $reviews = $query->orderBy('created_at', 'desc')
-                        ->paginate($request->get('per_page', 10));
-        if (!$request->is('api/v1/admin/*')) {
+        $reviews = $query->orderByDesc('created_at')->orderByDesc('id')
+                        ->paginate((int) ($filters['per_page'] ?? 10));
+        if (!$admin) {
             $reviews->getCollection()->makeHidden('booking_id');
         }
 
@@ -58,8 +68,7 @@ class ReviewController extends Controller
 
     public function show($id)
     {
-        $review = Review::with(['user', 'tour', 'booking'])
-                        ->findOrFail($id);
+        $review = Review::with(self::ADMIN_RELATIONS)->findOrFail($id);
 
         return response()->json([
             'success' => true,
@@ -69,106 +78,63 @@ class ReviewController extends Controller
 
     public function store(Request $request)
     {
-        $validator = Validator::make($request->all(), [
-            'tour_id' => 'required|exists:tours,id',
-            'booking_id' => 'required|exists:bookings,id',
-            'rating' => 'required|integer|min:1|max:5',
-            'title' => 'nullable|string|max:255',
-            'comment' => 'required|string',
-            'images' => 'nullable|array',
-        ]);
+        // The order decides the tour. Older apps still send tour_id, which must then match.
+        $data = $request->validate([
+            'booking_id' => 'required|integer',
+            'tour_id' => 'nullable|integer',
+        ] + self::CONTENT);
 
-        if ($validator->fails()) {
+        return DB::transaction(function () use ($request, $data) {
+            // Locking the order makes two simultaneous submissions wait for each other.
+            $booking = Booking::where('user_id', $request->user()->id)->lockForUpdate()->find($data['booking_id']);
+            if (!$booking || (isset($data['tour_id']) && (int) $data['tour_id'] !== (int) $booking->tour_id)) {
+                return $this->refuse(404, 'Không tìm thấy đơn đặt tour của bạn.');
+            }
+            if (Review::where('booking_id', $booking->id)->exists()) {
+                return $this->refuse(409, 'Bạn đã đánh giá chuyến đi này rồi.');
+            }
+            if (!$booking->tripCompleted()) {
+                return $this->refuse(422, 'Chỉ đánh giá được sau khi chuyến đi đã hoàn thành.');
+            }
+
+            $review = Review::create([
+                'user_id' => $booking->user_id,
+                'tour_id' => $booking->tour_id,
+                'booking_id' => $booking->id,
+                'rating' => $data['rating'],
+                'title' => $data['title'] ?? null,
+                'comment' => $data['comment'],
+                'images' => [],
+                'status' => 'pending',
+            ]);
+
             return response()->json([
-                'success' => false,
-                'message' => 'Dữ liệu không hợp lệ',
-                'errors' => $validator->errors()
-            ], 422);
-        }
-
-        $userId = $request->user()->id;
-
-        // Check if user has already reviewed this booking
-        $existingReview = Review::where('user_id', $userId)
-                                ->where('booking_id', $request->booking_id)
-                                ->first();
-
-        if ($existingReview) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Bạn đã đánh giá tour này rồi'
-            ], 400);
-        }
-
-        // Verify booking belongs to user and is not cancelled
-        $booking = \App\Models\Booking::where('id', $request->booking_id)
-                                ->where('user_id', $userId)
-                                ->where('tour_id', $request->tour_id)
-                                ->where('status', '<>', 'cancelled')
-                                ->first();
-
-        if (!$booking) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Không tìm thấy booking hợp lệ để đánh giá'
-            ], 400);
-        }
-
-        $review = Review::create([
-            'user_id' => $userId,
-            'tour_id' => $request->tour_id,
-            'booking_id' => $request->booking_id,
-            'rating' => $request->rating,
-            'title' => $request->title,
-            'comment' => $request->comment,
-            'images' => $request->images ?? [],
-            'status' => 'pending',
-        ]);
-
-        $review->load(['user', 'tour', 'booking']);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Đánh giá đã được gửi, chờ duyệt',
-            'data' => $review
-        ], 201);
+                'success' => true,
+                'message' => 'Đánh giá đã được gửi, chờ duyệt',
+                'data' => $review
+            ], 201);
+        });
     }
 
     public function update(Request $request, $id)
     {
-        $review = Review::when(!request()->is('api/v1/admin/*'), fn ($q) => $q->where('user_id', auth()->id()))
-                        ->findOrFail($id);
+        $data = $request->validate(self::CONTENT);
 
-        $validator = Validator::make($request->all(), [
-            'rating' => 'required|integer|min:1|max:5',
-            'title' => 'nullable|string|max:255',
-            'comment' => 'required|string',
-            'images' => 'nullable|array',
-        ]);
+        return DB::transaction(function () use ($request, $data, $id) {
+            $review = Review::where('user_id', $request->user()->id)->lockForUpdate()->findOrFail($id);
+            $review->update([
+                'rating' => $data['rating'],
+                'title' => array_key_exists('title', $data) ? $data['title'] : $review->title,
+                'comment' => $data['comment'],
+                'status' => 'pending', // Changed words need a new approval
+            ]);
 
-        if ($validator->fails()) {
             return response()->json([
-                'success' => false,
-                'message' => 'Dữ liệu không hợp lệ',
-                'errors' => $validator->errors()
-            ], 422);
-        }
-
-        $review->update([
-            'rating' => $request->rating,
-            'title' => $request->title,
-            'comment' => $request->comment,
-            'images' => $request->images ?? $review->images,
-            'status' => 'pending', // Reset to pending after update
-        ]);
-
-        $review->load(['user', 'tour', 'booking']);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Cập nhật đánh giá thành công',
-            'data' => $review
-        ]);
+                'success' => true,
+                'message' => 'Đã cập nhật, đánh giá sẽ được duyệt lại',
+                'data' => $review
+            ]);
+        });
     }
 
     public function destroy($id)
@@ -184,29 +150,45 @@ class ReviewController extends Controller
         ]);
     }
 
-    // Admin methods
-    public function approve($id)
+    // Admins decide whether a review is public. They never change the customer's words or stars.
+    public function moderate(Request $request, $id)
     {
-        $review = Review::findOrFail($id);
-        $review->update(['status' => 'approved']);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Duyệt đánh giá thành công',
-            'data' => $review
+        $data = $request->validate([
+            'status' => 'required|string|in:approved,rejected',
+            // What the admin is reading. Taking a review down never depends on it.
+            'rating' => 'required_if:status,approved|nullable|numeric|integer',
+            'title' => 'nullable|string',
+            'comment' => 'required_if:status,approved|nullable|string',
         ]);
+
+        return DB::transaction(function () use ($data, $id) {
+            $review = Review::lockForUpdate()->findOrFail($id);
+            if ($data['status'] === 'approved') {
+                // The customer may have edited it after the admin opened the list.
+                if ($review->rating === null || (int) $review->rating !== (int) $data['rating']
+                    || trim((string) $review->title) !== trim((string) ($data['title'] ?? ''))
+                    || trim((string) $review->comment) !== trim((string) $data['comment'])) {
+                    return $this->refuse(409, 'Khách vừa sửa đánh giá này. Vui lòng tải lại để đọc nội dung mới.');
+                }
+                $booking = $review->booking;
+                if (!$booking?->tripCompleted() || (int) $booking->user_id !== (int) $review->user_id
+                    || (int) $booking->tour_id !== (int) $review->tour_id) {
+                    return $this->refuse(422, 'Không duyệt được: đơn đặt tour không khớp hoặc chuyến đi chưa hoàn thành.');
+                }
+            }
+            $review->update(['status' => $data['status']]);
+            $review->unsetRelation('booking');
+
+            return response()->json([
+                'success' => true,
+                'message' => $data['status'] === 'approved' ? 'Đã duyệt đánh giá' : 'Đã từ chối đánh giá',
+                'data' => $review
+            ]);
+        });
     }
 
-    public function reject($id)
+    private function refuse(int $status, string $message)
     {
-        $review = Review::findOrFail($id);
-        $review->update(['status' => 'rejected']);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Từ chối đánh giá thành công',
-            'data' => $review
-        ]);
+        return response()->json(['success' => false, 'message' => $message], $status);
     }
 }
-

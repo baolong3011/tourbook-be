@@ -458,13 +458,17 @@ class BookingController extends Controller
     {
         $userId = $request->user()->id;
 
-        $bookings = Booking::with(['tour', 'selectedHotel', 'customers', 'latestAttempt', 'reviewAttempt'])
+        $bookings = Booking::with(['tour', 'selectedHotel', 'customers', 'latestAttempt', 'reviewAttempt',
+                                'review' => fn ($q) => $q->where('user_id', $userId)])
+                          ->withExists('review as reviewed')
                           ->byUser($userId)
                           ->orderBy('created_at', 'desc')->orderByDesc('id')
                           ->paginate($request->get('per_page', 10));
         Sepay::attachStates($bookings->getCollection());
         foreach ($bookings->getCollection() as $booking) {
             $booking->setAttribute('can_cancel', $booking->canCustomerCancel());
+            $booking->setAttribute('can_review', !$booking->reviewed && $booking->tripCompleted());
+            $booking->makeHidden('reviewed');
         }
         foreach ($bookings->getCollection()->where('payment_method', 'vnpay') as $booking) {
             $booking->setAttribute('vnpay_available', Vnpay::checkoutEnabled());

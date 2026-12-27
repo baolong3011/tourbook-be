@@ -81,7 +81,7 @@ Route::prefix('v1')->group(function () {
     
     // Public review routes
     Route::get('/reviews', [ReviewController::class, 'index']);
-    Route::get('/tours/{tourId}/reviews', [ReviewController::class, 'tourReviews']);
+    Route::get('/tours/{tourId}/reviews', [ReviewController::class, 'tourReviews'])->whereNumber('tourId');
     
     // Contact routes
     Route::post('/contact', [ContactController::class, 'sendContact']);
@@ -153,7 +153,8 @@ Route::prefix('v1/admin')->middleware(['auth:sanctum', 'active', 'admin'])->grou
     Route::apiResource('bookings', BookingController::class);
     
     // Review management
-    Route::apiResource('reviews', ReviewController::class);
+    Route::put('/reviews/{id}/status', [ReviewController::class, 'moderate'])->whereNumber('id');
+    Route::apiResource('reviews', ReviewController::class)->only(['index', 'show', 'destroy']);
     
     // Dashboard
     Route::get('/dashboard', [DashboardController::class, 'index']);

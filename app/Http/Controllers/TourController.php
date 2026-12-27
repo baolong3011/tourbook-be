@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Review;
 use App\Models\Tour;
 use App\Models\Category;
 use App\Models\Vehicle;
@@ -60,12 +61,10 @@ class TourController extends Controller
 
         // Filter by minimum average rating
         if ($request->filled('rating_min')) {
-            $minRating = $request->rating_min;
-            $query->whereHas('reviews', function ($q) use ($minRating) {
-                $q->where('status', 'approved')
-                  ->selectRaw('AVG(rating) as avg_rating')
-                  ->havingRaw('AVG(rating) >= ?', [$minRating]);
-            });
+            $request->validate(['rating_min' => 'numeric|between:0,5']);
+            // The small margin keeps an exact average such as 4.36 from failing on rounding.
+            $query->whereIn('id', Review::approved()->select('tour_id')->groupBy('tour_id')
+                ->havingRaw('SUM(rating) >= ? * COUNT(rating)', [(float) $request->rating_min - 0.0001]));
         }
 
         // Search by title or destination

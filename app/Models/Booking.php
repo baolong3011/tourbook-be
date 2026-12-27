@@ -171,6 +171,12 @@ class Booking extends Model
         };
     }
 
+    // Only a real, finished and paid trip can be reviewed. VNPAY is a sandbox.
+    public function tripCompleted(): bool
+    {
+        return $this->status === 'completed' && $this->payment_status === 'paid' && $this->payment_method !== 'vnpay';
+    }
+
     // SQL equivalent of holdDeadline(), shared by availability, filters and reports.
     public function scopeExpiredHold($query)
     {

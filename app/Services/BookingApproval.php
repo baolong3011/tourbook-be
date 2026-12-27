@@ -9,7 +9,8 @@ use Illuminate\Support\Facades\Schema;
 
 final class BookingApproval
 {
-    public static function actions(Booking $order, Tour $tour): array
+    // Lists pass $review from one query, so they do not look up transfers for every order.
+    public static function actions(Booking $order, Tour $tour, ?bool $review = null): array
     {
         if (!in_array($order->status, ['pending', 'confirmed'], true)
             || $order->payment_status === 'refunded' || $order->holdDeadline()?->lte(now())) {
@@ -17,7 +18,7 @@ final class BookingApproval
         }
         $office = in_array($order->payment_method, [null, '', 'office'], true);
         if ($order->payment_method === 'sepay') {
-            if (Sepay::needsReview($order)) {
+            if ($review ?? Sepay::needsReview($order)) {
                 return [];
             }
             if ($order->payment_status !== 'paid') {
@@ -45,6 +46,10 @@ final class BookingApproval
         }
         if ($order->status === 'pending') {
             return $canStart ? ['confirm'] : [];
+        }
+        // VNPAY is a sandbox. Its orders are not on any passenger list, so there is no trip to complete.
+        if ($order->payment_method === 'vnpay') {
+            return [];
         }
         $end = $order->tripEnd();
         return $start && $end && $end->gte($start) && $end->lt(today()) && $tour->status !== 'cancelled'

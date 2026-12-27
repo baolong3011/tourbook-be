@@ -152,6 +152,9 @@ class TourController extends Controller
             'reviews' => fn ($q) => $q->when(!$admin, fn ($reviews) => $reviews->approved())
                 ->with('user:id,name,avatar'),
         ])->findOrFail($id);
+        if (!$admin) {
+            $tour->reviews->makeHidden('booking_id');
+        }
 
         return response()->json([
             'success' => true,

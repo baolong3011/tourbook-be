@@ -42,10 +42,14 @@ final class BookingNoticeMail extends Mailable
 
     public static function paymentReview(Booking $booking, array $event): self
     {
-        return new self($booking, 'Giao dịch đang được đối soát', self::name($booking), [
+        $lines = [
             'TourBook đã nhận một khoản chuyển khoản cho đơn này nhưng cần kiểm tra thêm trước khi ghi nhận.',
             'Vui lòng không chuyển thêm tiền. TourBook sẽ liên hệ với bạn sau khi đối soát.',
-        ], self::transfer($event));
+        ];
+        if ($booking->status === 'cancelled') {
+            $lines[] = 'Đơn này đã bị hủy và chỗ đã được trả lại. Khoản chuyển này không khôi phục đặt chỗ.';
+        }
+        return new self($booking, 'Giao dịch đang được đối soát', self::name($booking), $lines, self::transfer($event));
     }
 
     public static function paymentReviewForAdmin(Booking $booking, array $event, string $outcome): self

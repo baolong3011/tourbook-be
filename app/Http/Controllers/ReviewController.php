@@ -46,6 +46,9 @@ class ReviewController extends Controller
 
         $reviews = $query->orderBy('created_at', 'desc')
                         ->paginate($request->get('per_page', 10));
+        if (!$request->is('api/v1/admin/*')) {
+            $reviews->getCollection()->makeHidden('booking_id');
+        }
 
         return response()->json([
             'success' => true,

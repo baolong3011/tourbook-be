@@ -68,8 +68,7 @@ final class Sepay
         if ($orders->isEmpty()) {
             return;
         }
-        $review = DB::table('sepay_transfers')->whereIn('booking_id', $orders->modelKeys())
-            ->where('outcome', '!=', 'paid')->pluck('booking_id')->flip();
+        $review = self::reviewIds($orders);
         foreach ($orders as $order) {
             $order->setAttribute('sepay_state', self::state($order, $review->has($order->id)));
         }
@@ -215,6 +214,13 @@ final class Sepay
         }
 
         return 'paid';
+    }
+
+    // Ids of orders with an unresolved transfer, as keys.
+    public static function reviewIds(Collection $orders): \Illuminate\Support\Collection
+    {
+        return DB::table('sepay_transfers')->whereIn('booking_id', $orders->modelKeys())
+            ->where('outcome', '!=', 'paid')->pluck('booking_id')->flip();
     }
 
     public static function needsReview(Booking $booking): bool

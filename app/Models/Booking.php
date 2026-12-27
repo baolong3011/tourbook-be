@@ -160,7 +160,8 @@ class Booking extends Model
     // Derived from dates so a sleeping server never leaves a trip in the wrong phase.
     public function getTripPhaseAttribute(): ?string
     {
-        if ($this->status !== 'confirmed' || $this->payment_status !== 'paid' || !$this->departure_date) {
+        if ($this->status !== 'confirmed' || $this->payment_status !== 'paid' || !$this->departure_date
+            || $this->payment_method === 'vnpay') {
             return null;
         }
         return match (true) {

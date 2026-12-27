@@ -64,6 +64,13 @@
         ],
     ];
     $c = $config[$booking->status] ?? $config['pending'];
+    if (($booking->payment_method ?? null) === 'vnpay' && $booking->status === 'confirmed') {
+        $c = array_merge($c, [
+            'title' => 'Đơn thử nghiệm đã được xác nhận',
+            'sub' => 'Không có giá trị đi tour',
+            'message' => 'Đơn này thanh toán qua VNPAY thử nghiệm, không có tiền thật và không giữ chỗ cho chuyến đi thật.',
+        ]);
+    }
 @endphp
 
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f6f9;">
@@ -99,7 +106,7 @@
                 <tr>
                     <td style="padding:24px 32px 0;">
                         <p style="margin:0 0 10px; font-size:15px; color:#0F172A;">
-                            Xin chào <strong>{{ $booking->user->name ?? ($booking->customers->first()->full_name ?? 'Quý khách') }}</strong>,
+                            Xin chào <strong>{{ $booking->customers->first()?->full_name ?: ($booking->user?->name ?: 'Quý khách') }}</strong>,
                         </p>
                         <p style="margin:0; font-size:14px; color:#64748B; line-height:1.7;">
                             {{ $c['message'] }}

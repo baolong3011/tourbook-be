@@ -136,14 +136,15 @@ class BookingController extends Controller
             ->orderBy('departure_date')->orderBy('tour_id')->orderBy('id')
             ->get(['id', 'tour_id', 'booking_code', 'participants', 'status', 'payment_status', 'payment_method',
                 'total_price', 'departure_date', 'return_date', 'created_at'])
-            ->when(isset($filters['phase']), fn ($rows) => $rows->where('trip_phase', $filters['phase'])->values())
-            ->map(fn ($order) => [
+            ->when(isset($filters['phase']), fn ($rows) => $rows->where('trip_phase', $filters['phase'])->values());
+        $review = Sepay::reviewIds($orders);
+        $orders = $orders->map(fn ($order) => [
                 'id' => $order->id,
                 'departure_date' => $order->departure_date?->toDateString(),
                 'return_date' => $order->tripEnd()?->toDateString(),
                 'trip_phase' => $order->trip_phase,
                 'can_complete' => $order->trip_phase === 'ended' && $order->tour
-                    && in_array('complete', BookingApproval::actions($order, $order->tour), true),
+                    && in_array('complete', BookingApproval::actions($order, $order->tour, $review->has($order->id)), true),
                 'tour_id' => (int) $order->tour_id,
                 'title' => $order->tour?->title ?? 'Tour #'.$order->tour_id,
                 'booking_code' => $order->booking_code,

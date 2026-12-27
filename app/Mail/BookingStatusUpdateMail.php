@@ -23,7 +23,7 @@ class BookingStatusUpdateMail extends Mailable
     public function envelope(): Envelope
     {
         $subjects = [
-            'confirmed' => 'Đặt chỗ đã được xác nhận',
+            'confirmed' => $this->booking->payment_method === 'vnpay' ? 'Đơn thử nghiệm đã được xác nhận' : 'Đặt chỗ đã được xác nhận',
             'completed' => 'Chuyến đi đã hoàn thành',
             'cancelled' => $this->customerCancelled ? 'Xác nhận hủy đặt tour' : 'Đặt chỗ đã bị hủy',
             'refunded'  => 'Hoàn tiền thành công',

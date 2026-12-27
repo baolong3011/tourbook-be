@@ -1,6 +1,7 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\AiUsageController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\TourController;
 use App\Http\Controllers\BookingController;
@@ -53,6 +54,13 @@ Route::prefix('v1')->group(function () {
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:account');
     Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:account');
     
+    // Chatbot limits. Only the web server on Vercel may call these.
+    Route::prefix('chat/usage')->middleware('vercel')->group(function () {
+        Route::post('/', [AiUsageController::class, 'reserve']);
+        Route::post('/canned', [AiUsageController::class, 'canned']);
+        Route::post('/{id}', [AiUsageController::class, 'finish'])->where('id', '[0-9]{1,18}');
+    });
+
     // Public tour routes
     Route::get('/tours', [TourController::class, 'index']);
     Route::get('/tours/featured', [TourController::class, 'featured']);
@@ -157,6 +165,9 @@ Route::prefix('v1/admin')->middleware(['auth:sanctum', 'active', 'admin'])->grou
     Route::put('/reviews/{id}/status', [ReviewController::class, 'moderate'])->whereNumber('id');
     Route::apiResource('reviews', ReviewController::class)->only(['index', 'show', 'destroy']);
     
+    // Chatbot statistics
+    Route::get('/ai-usage', [AiUsageController::class, 'summary']);
+
     // Dashboard
     Route::get('/dashboard', [DashboardController::class, 'index']);
     Route::get('/dashboard/statistics', [DashboardController::class, 'statistics']);

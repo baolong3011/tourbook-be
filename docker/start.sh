@@ -12,4 +12,5 @@ fi
 apache2ctl -t
 # Do not delay the health endpoint while TiDB opens a connection.
 php docker/booking-history.php &
+php docker/ai-usage.php &
 exec apache2-foreground

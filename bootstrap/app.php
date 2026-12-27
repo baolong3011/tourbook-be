@@ -23,6 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'active' => \App\Http\Middleware\ActiveAccount::class,
             'admin' => \App\Http\Middleware\AdminMiddleware::class,
+            'vercel' => \App\Http\Middleware\VercelOnly::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

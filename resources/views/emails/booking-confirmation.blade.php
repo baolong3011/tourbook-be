@@ -194,19 +194,21 @@
                 <tr>
                     <td style="padding:24px 32px 0;">
                         <div style="font-size:14px; font-weight:800; color:#0F172A; margin-bottom:12px;">
-                            👥 Danh sách khách hàng ({{ count($customers) }})
+                            👥 Danh sách hành khách ({{ count($customers) }}/{{ $booking->participants }})
                         </div>
                         @foreach($customers as $i => $customer)
                         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F8FAFC; border-radius:10px; margin-bottom:8px;">
                             <tr>
                                 <td style="padding:14px 16px;">
                                     <div style="display:inline-block; background-color:#0194f3; color:#ffffff; font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; margin-bottom:6px;">
-                                        Khách #{{ $i + 1 }}
+                                        {{ $i === 0 ? 'Người đại diện' : 'Hành khách #'.($i + 1) }}
                                     </div>
                                     <div style="font-size:14px; font-weight:700; color:#0F172A;">{{ $customer->full_name }}</div>
                                     <div style="font-size:12px; color:#64748B; margin-top:4px;">
-                                        ✉ {{ $customer->email }}
-                                        @if(!empty($customer->phone)) &nbsp;·&nbsp; 📞 {{ $customer->phone }}@endif
+                                        @if($i === 0)
+                                            ✉ {{ $customer->email }}
+                                            @if(!empty($customer->phone)) &nbsp;·&nbsp; 📞 {{ $customer->phone }}@endif
+                                        @endif
                                     </div>
                                 </td>
                             </tr>

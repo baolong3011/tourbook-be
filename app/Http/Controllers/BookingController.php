@@ -82,9 +82,41 @@ class BookingController extends Controller
         ]);
     }
 
+    // Admin-only departure list, independent of the bookings page size.
+    public function passengers(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'departure_date' => 'required|date_format:Y-m-d',
+            'tour_id' => 'sometimes|integer|min:1',
+        ]);
+        $orders = Booking::query()
+            ->whereDate('departure_date', $filters['departure_date'])
+            ->when(isset($filters['tour_id']), fn ($q) => $q->where('tour_id', $filters['tour_id']))
+            ->whereIn('status', ['confirmed', 'completed'])->where('payment_status', 'paid')
+            ->where(fn ($q) => $q->whereNull('payment_method')->orWhere('payment_method', '!=', 'vnpay'))
+            ->with(['tour:id,title', 'customers:id,booking_id,full_name,phone,date_of_birth'])
+            ->orderBy('tour_id')->orderBy('id')
+            ->get(['id', 'tour_id', 'booking_code', 'participants', 'status'])
+            ->map(fn ($order) => [
+                'tour_id' => (int) $order->tour_id,
+                'title' => $order->tour?->title ?? 'Tour #'.$order->tour_id,
+                'booking_code' => $order->booking_code,
+                'participants' => (int) $order->participants,
+                'status' => $order->status,
+                'people' => $order->customers->map(fn ($person) => [
+                    'full_name' => $person->full_name,
+                    'phone' => $person->phone,
+                    'date_of_birth' => $person->date_of_birth?->toDateString(),
+                ]),
+            ]);
+        return response()->json(['success' => true, 'data' => $orders])->header('Cache-Control', 'private, no-store');
+    }
+
     public function store(Request $request)
     {
         try {
+            // Keep the original endpoint available for older single-contact clients.
+            $manifest = $request->routeIs('bookings.passengers');
             $validator = Validator::make($request->all(), [
                 'tour_id' => 'required|exists:tours,id',
                 'selected_hotel_id' => 'nullable|exists:hotels,id',
@@ -94,11 +126,12 @@ class BookingController extends Controller
                 'departure_date' => 'nullable|date_format:Y-m-d',
                 'special_requests' => 'nullable|string',
                 'notes' => 'nullable|string',
-                'customers' => 'required|array|min:1',
+                'customers' => 'required|array|list|min:1|max:10',
+                'customers.*' => $manifest ? 'array:full_name,email,phone,date_of_birth' : 'array',
                 'customers.*.full_name' => 'required|string|max:255',
                 'customers.*.email' => 'required|email|max:191',
                 'customers.*.phone' => 'required|string|max:20',
-                'customers.*.date_of_birth' => 'nullable|date',
+                'customers.*.date_of_birth' => $manifest ? 'nullable|date_format:Y-m-d|before_or_equal:today' : 'nullable|date',
                 'customers.*.gender' => 'nullable|in:male,female,other',
                 'customers.*.nationality' => 'nullable|string|max:100',
                 'customers.*.passport_number' => 'nullable|string|max:50',
@@ -109,13 +142,20 @@ class BookingController extends Controller
                 'customers.*.medical_conditions' => 'nullable|string',
             ]);
 
+            $validator->after(function ($validator) use ($request, $manifest) {
+                if ($validator->errors()->isNotEmpty()) return;
+                $count = count($request->customers);
+                if (($manifest || $count !== 1) && $count !== (int) $request->participants) {
+                    $validator->errors()->add('customers', 'Danh sách hành khách phải khớp số người tham gia.');
+                }
+            });
             if ($validator->fails()) {
                 \Log::error('Booking validation failed:', $validator->errors()->toArray());
                 return response()->json([
                     'success' => false,
                     'message' => $validator->errors()->has('departure_date')
                         ? 'Ngày khởi hành không hợp lệ.'
-                        : 'Dữ liệu không hợp lệ',
+                        : ($validator->errors()->first('customers') ?: 'Kiểm tra thông tin đặt tour và từng hành khách.'),
                     'errors' => $validator->errors()
                 ], 422);
             }

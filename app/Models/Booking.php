@@ -71,7 +71,8 @@ class Booking extends Model
 
     public function customers()
     {
-        return $this->hasMany(BookingCustomer::class);
+        // First saved passenger is the contact for the whole reservation.
+        return $this->hasMany(BookingCustomer::class)->orderBy('booking_customers.id');
     }
 
     public function review()

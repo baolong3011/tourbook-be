@@ -82,7 +82,11 @@ class Booking extends Model
     // Scopes
     public function scopeByStatus($query, $status)
     {
-        return $query->where('status', $status);
+        return match ($status) {
+            'expired' => $query->expiredHold(),
+            'pending' => $query->where('status', 'pending')->withoutExpiredHold(),
+            default => $query->where('status', $status),
+        };
     }
 
     public function scopeByPaymentStatus($query, $paymentStatus)
@@ -96,15 +100,75 @@ class Booking extends Model
     }
 
     public const SEPAY_HOLD_MINUTES = 15;
+    public const OFFICE_HOLD_HOURS = 24;
+
+    // Expiry is derived on every read, including when Render has been asleep.
+    // Keep the stored approval and bank statuses unchanged for reconciliation.
+    protected $appends = ['payment_hold'];
 
     public function sepayDeadline(): \Illuminate\Support\Carbon
     {
-        return $this->created_at->copy()->addMinutes(self::SEPAY_HOLD_MINUTES);
+        $end = $this->created_at->copy()->addMinutes(self::SEPAY_HOLD_MINUTES);
+        return $this->departure_date ? $end->min($this->departure_date->copy()->addDay()) : $end;
+    }
+
+    public function holdDeadline(): ?\Illuminate\Support\Carbon
+    {
+        if ($this->status !== 'pending' || !in_array($this->payment_status, ['pending', 'failed'], true)
+            || !$this->created_at) {
+            return null;
+        }
+        if ($this->payment_method === 'sepay') {
+            return $this->sepayDeadline();
+        }
+        if (!in_array($this->payment_method, ['office', '', null], true)) {
+            return null;
+        }
+        $end = $this->created_at->copy()->addHours(self::OFFICE_HOLD_HOURS);
+        $day = $this->departure_date?->copy()->startOfDay();
+        if ($day && $day->isSameDay($this->created_at)) {
+            $day->addDay();
+        }
+        return $day ? $end->min($day) : $end;
+    }
+
+    public function getPaymentHoldAttribute(): ?array
+    {
+        $end = $this->holdDeadline();
+        $now = now();
+        return $end ? ['expires_at' => $end->toIso8601String(), 'expired' => $end->lte($now),
+            'server_time' => $now->toIso8601String()] : null;
+    }
+
+    // SQL equivalent of holdDeadline(), shared by availability, filters and reports.
+    public function scopeExpiredHold($query)
+    {
+        $now = now();
+        $day = $now->copy()->startOfDay();
+        return $query->where('status', 'pending')->whereIn('payment_status', ['pending', 'failed'])
+            ->whereNotNull('bookings.created_at')
+            ->where(function ($methods) use ($now, $day) {
+                $methods->where(fn ($s) => $s->whereNotNull('payment_method')->where('payment_method', 'sepay')
+                    ->where(fn ($time) => $time->where('bookings.created_at', '<=', $now->copy()->subMinutes(self::SEPAY_HOLD_MINUTES))
+                        ->orWhere(fn ($trip) => $trip->whereNotNull('departure_date')->where('departure_date', '<', $day))))
+                    ->orWhere(fn ($office) => $office
+                        ->where(fn ($m) => $m->whereNull('payment_method')->orWhereIn('payment_method', ['', 'office']))
+                        ->where(fn ($time) => $time->where('bookings.created_at', '<=', $now->copy()->subHours(self::OFFICE_HOLD_HOURS))
+                            ->orWhere(fn ($trip) => $trip->whereNotNull('departure_date')->where('departure_date', '<', $day))
+                            ->orWhere(fn ($trip) => $trip->whereNotNull('departure_date')->whereDate('departure_date', $day)
+                                ->where('bookings.created_at', '<', $day))));
+            });
+    }
+
+    public function scopeWithoutExpiredHold($query)
+    {
+        return $query->whereNot(fn ($expired) => $expired->expiredHold());
     }
 
     public function scopeOccupying($query)
     {
         return $query->whereNotIn('status', ['cancelled', 'refunded'])
+            ->withoutExpiredHold()
             ->where(function ($q) {
                 $q->whereNull('payment_method')->orWhereNotIn('payment_method', ['vnpay', 'sepay'])
                     ->orWhere('payment_status', 'paid')

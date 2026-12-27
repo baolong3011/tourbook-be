@@ -53,6 +53,12 @@
                             Cảm ơn bạn đã đặt tour tại <strong>TourBook</strong>. Dưới đây là thông tin chi tiết về chuyến đi của bạn.
                             Vui lòng kiểm tra kỹ và liên hệ với chúng tôi nếu cần điều chỉnh.
                         </p>
+                        @if ($booking->payment_hold ?? null)
+                            <p style="font-size:14px;color:#92400e;">
+                                Vui lòng thanh toán trước <strong>{{ \Carbon\Carbon::parse($booking->payment_hold['expires_at'])->format('H:i:s d/m/Y') }}</strong> (giờ Việt Nam).
+                                Quá hạn, hệ thống tự trả chỗ. Nếu đã chuyển khoản, vui lòng liên hệ TourBook để đối soát và không chuyển lại.
+                            </p>
+                        @endif
                     </td>
                 </tr>
 

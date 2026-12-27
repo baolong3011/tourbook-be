@@ -264,7 +264,7 @@ class BookingController extends Controller
             'total_price' => $total,
             'status' => 'pending',
             'payment_status' => 'pending',
-            'payment_method' => $request->payment_method,
+            'payment_method' => $request->payment_method ?? 'office',
             'booking_date' => $bookedAt,
             'departure_date' => $departure,
             'return_date' => $end,
@@ -306,6 +306,9 @@ class BookingController extends Controller
             $booking = Booking::lockForUpdate()->findOrFail($id);
             $old = $booking->status;
             $payment = $booking->payment_status;
+            if ($booking->holdDeadline()?->lte(now())) {
+                return response()->json(['success' => false, 'message' => 'Đơn đã hết hạn giữ chỗ. Không thu thêm tiền hoặc xác nhận đơn này.'], 409);
+            }
             $conflict = fn () => response()->json(['success' => false,
                 'message' => 'Thao tác không còn hợp lệ. Hãy tải lại và kiểm tra đơn cùng trạng thái thanh toán.'], 409);
             if ($request->hasAny(['payment_method', 'payment_reference'])
@@ -401,6 +404,7 @@ class BookingController extends Controller
         $stats = [
             'total_bookings' => Booking::count(),
             'pending_bookings' => Booking::byStatus('pending')->count(),
+            'expired_bookings' => Booking::byStatus('expired')->count(),
             'confirmed_bookings' => Booking::byStatus('confirmed')->count(),
             'cancelled_bookings' => Booking::byStatus('cancelled')->count(),
             'completed_bookings' => Booking::byStatus('completed')->count(),

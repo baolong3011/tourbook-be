@@ -20,11 +20,12 @@ class DashboardController extends Controller
             'total_hotels' => Hotel::count(),
             'total_vehicles' => Vehicle::count(),
             'total_bookings' => Booking::count(),
-            'pending_bookings' => Booking::where('status', 'pending')->count(),
+            'pending_bookings' => Booking::byStatus('pending')->count(),
+            'expired_bookings' => Booking::byStatus('expired')->count(),
             'confirmed_bookings' => Booking::where('status', 'confirmed')->count(),
             'cancelled_bookings' => Booking::where('status', 'cancelled')->count(),
             'completed_bookings' => Booking::where('status', 'completed')->count(),
-            'total_participants' => Booking::where('status', '!=', 'cancelled')->sum('participants'),
+            'total_participants' => Booking::where('status', '!=', 'cancelled')->withoutExpiredHold()->sum('participants'),
             'featured_tours' => Tour::where('featured', true)->count(),
         ];
 
@@ -45,7 +46,8 @@ class DashboardController extends Controller
             ],
             'bookings' => [
                 'total' => Booking::count(),
-                'pending' => Booking::where('status', 'pending')->count(),
+                'pending' => Booking::byStatus('pending')->count(),
+                'expired' => Booking::byStatus('expired')->count(),
                 'confirmed' => Booking::where('status', 'confirmed')->count(),
                 'cancelled' => Booking::where('status', 'cancelled')->count(),
                 'completed' => Booking::where('status', 'completed')->count(),
@@ -133,9 +135,10 @@ class DashboardController extends Controller
 
     public function bookingStatusChart()
     {
-        $statusData = Booking::selectRaw('status, COUNT(*) as count')
+        $statusData = Booking::withoutExpiredHold()->selectRaw('status, COUNT(*) as count')
                             ->groupBy('status')
-                            ->get();
+                            ->toBase()->get();
+        $statusData->push((object) ['status' => 'expired', 'count' => Booking::expiredHold()->count()]);
 
         return response()->json([
             'success' => true,

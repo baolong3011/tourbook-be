@@ -12,7 +12,7 @@ final class BookingApproval
     public static function actions(Booking $order, Tour $tour): array
     {
         if (!in_array($order->status, ['pending', 'confirmed'], true)
-            || $order->payment_status === 'refunded') {
+            || $order->payment_status === 'refunded' || $order->holdDeadline()?->lte(now())) {
             return [];
         }
         $office = in_array($order->payment_method, [null, '', 'office'], true);
@@ -21,7 +21,7 @@ final class BookingApproval
                 return [];
             }
             if ($order->payment_status !== 'paid') {
-                return $order->status === 'pending' && !$order->sepayDeadline()->isFuture() ? ['reject'] : [];
+                return [];
             }
         } elseif ($order->payment_method === 'vnpay') {
             if ($order->reviewAttempt || $order->latestAttempt?->active()) {

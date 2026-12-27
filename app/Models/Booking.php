@@ -105,7 +105,7 @@ class Booking extends Model
 
     // Expiry is derived on every read, including when Render has been asleep.
     // Keep the stored approval and bank statuses unchanged for reconciliation.
-    protected $appends = ['payment_hold'];
+    protected $appends = ['payment_hold', 'trip_phase'];
 
     public function sepayDeadline(): \Illuminate\Support\Carbon
     {
@@ -149,6 +149,25 @@ class Booking extends Model
         $now = now();
         return $end ? ['expires_at' => $end->toIso8601String(), 'expired' => $end->lte($now),
             'server_time' => $now->toIso8601String()] : null;
+    }
+
+    // Last calendar day of the trip. Old orders without a return date use the tour's length.
+    public function tripEnd(): ?\Illuminate\Support\Carbon
+    {
+        return $this->return_date ?? $this->departure_date?->copy()->addDays(max(0, ($this->tour?->duration ?? 1) - 1));
+    }
+
+    // Derived from dates so a sleeping server never leaves a trip in the wrong phase.
+    public function getTripPhaseAttribute(): ?string
+    {
+        if ($this->status !== 'confirmed' || $this->payment_status !== 'paid' || !$this->departure_date) {
+            return null;
+        }
+        return match (true) {
+            $this->departure_date->gt(today()) => 'upcoming',
+            $this->tripEnd()->gte(today()) => 'ongoing',
+            default => 'ended',
+        };
     }
 
     // SQL equivalent of holdDeadline(), shared by availability, filters and reports.

@@ -46,7 +46,7 @@ final class BookingApproval
         if ($order->status === 'pending') {
             return $canStart ? ['confirm'] : [];
         }
-        $end = $order->return_date ?? $start?->copy()->addDays(max(0, $tour->duration - 1));
+        $end = $order->tripEnd();
         return $start && $end && $end->gte($start) && $end->lt(today()) && $tour->status !== 'cancelled'
             ? ['complete'] : [];
     }

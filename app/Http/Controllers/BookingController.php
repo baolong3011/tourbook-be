@@ -116,22 +116,34 @@ class BookingController extends Controller
             ->header('Cache-Control', 'private, no-store');
     }
 
-    // Admin-only departure list, independent of the bookings page size.
+    // Admin-only trip list by departure day, order code or phase, independent of the bookings page size.
     public function passengers(Request $request): JsonResponse
     {
         $filters = $request->validate([
-            'departure_date' => 'required|date_format:Y-m-d',
+            'departure_date' => 'nullable|required_without_all:code,phase|date_format:Y-m-d',
+            'code' => 'sometimes|required|string|max:50',
+            'phase' => 'sometimes|required|in:ongoing,ended',
             'tour_id' => 'sometimes|integer|min:1',
         ]);
         $orders = Booking::query()
-            ->whereDate('departure_date', $filters['departure_date'])
+            ->when(isset($filters['departure_date']), fn ($q) => $q->whereDate('departure_date', $filters['departure_date']))
+            ->when(isset($filters['code']), fn ($q) => $q->where('booking_code', strtoupper(trim($filters['code']))))
+            ->when(isset($filters['phase']), fn ($q) => $q->where('status', 'confirmed')->whereDate('departure_date', '<=', today()))
             ->when(isset($filters['tour_id']), fn ($q) => $q->where('tour_id', $filters['tour_id']))
             ->whereIn('status', ['confirmed', 'completed'])->where('payment_status', 'paid')
             ->where(fn ($q) => $q->whereNull('payment_method')->orWhere('payment_method', '!=', 'vnpay'))
-            ->with(['tour:id,title', 'customers:id,booking_id,full_name,phone,date_of_birth'])
-            ->orderBy('tour_id')->orderBy('id')
-            ->get(['id', 'tour_id', 'booking_code', 'participants', 'status'])
+            ->with(['tour:id,title,duration,status', 'customers:id,booking_id,full_name,phone,date_of_birth'])
+            ->orderBy('departure_date')->orderBy('tour_id')->orderBy('id')
+            ->get(['id', 'tour_id', 'booking_code', 'participants', 'status', 'payment_status', 'payment_method',
+                'total_price', 'departure_date', 'return_date', 'created_at'])
+            ->when(isset($filters['phase']), fn ($rows) => $rows->where('trip_phase', $filters['phase'])->values())
             ->map(fn ($order) => [
+                'id' => $order->id,
+                'departure_date' => $order->departure_date?->toDateString(),
+                'return_date' => $order->tripEnd()?->toDateString(),
+                'trip_phase' => $order->trip_phase,
+                'can_complete' => $order->trip_phase === 'ended' && $order->tour
+                    && in_array('complete', BookingApproval::actions($order, $order->tour), true),
                 'tour_id' => (int) $order->tour_id,
                 'title' => $order->tour?->title ?? 'Tour #'.$order->tour_id,
                 'booking_code' => $order->booking_code,

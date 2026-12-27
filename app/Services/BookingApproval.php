@@ -9,6 +9,9 @@ use Illuminate\Support\Facades\Schema;
 
 final class BookingApproval
 {
+    // Stored in place of an admin id when the system acts by itself.
+    public const SYSTEM = 0;
+
     // Lists pass $review from one query, so they do not look up transfers for every order.
     public static function actions(Booking $order, Tour $tour, ?bool $review = null): array
     {

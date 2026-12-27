@@ -30,7 +30,7 @@
                     @endif
                     <tr><td style="padding:4px 0">Số khách</td><td align="right">{{ $booking->participants }}</td></tr>
                 </table>
-                <p>Email này xác nhận bạn đã thanh toán. TourBook sẽ thông báo riêng khi duyệt đặt chỗ.</p>
+                <p>Đặt chỗ của bạn <strong>đã được xác nhận</strong>. Bạn không cần làm gì thêm.</p>
                 <a href="{{ config('app.frontend_url') }}/my-bookings" style="display:inline-block;background:#0071bc;color:#fff;text-decoration:none;font-weight:bold;padding:11px 22px;border-radius:24px">Xem đặt chỗ của tôi</a>
                 <p style="border-top:1px solid #e2e8f0;padding-top:16px;margin:24px 0 0;color:#475569;font-size:14px">
                     Khi cần hỗ trợ, hãy cung cấp mã đặt chỗ của bạn.<br>

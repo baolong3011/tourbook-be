@@ -67,7 +67,7 @@ class SepayController extends Controller
         Sepay::attachStates($orders);
 
         return response()->json(['success' => true, 'data' => $orders->map(fn ($order) =>
-            $order->only(['id', 'payment_status', 'payment_reference', 'sepay_state'])
+            $order->only(['id', 'status', 'payment_status', 'payment_reference', 'sepay_state'])
         )])->header('Cache-Control', 'private, no-store');
     }
 
@@ -77,6 +77,7 @@ class SepayController extends Controller
         $state = Sepay::state($booking);
         return response()->json(['success' => true, 'data' => Sepay::checkout($booking) + [
             'state' => $state,
+            'booking_status' => $booking->status,
             'can_pay' => $state === 'pending' && Sepay::allowed($request->user()) && Sepay::configured(),
             'server_time' => now()->toIso8601String(),
             'tour_title' => $booking->tour?->title,

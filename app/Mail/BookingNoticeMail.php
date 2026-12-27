@@ -61,10 +61,10 @@ final class BookingNoticeMail extends Mailable
             '/admin/bookings', 'Mở quản lý đặt chỗ');
     }
 
-    public static function readyForApproval(Booking $booking, int $amount): self
+    public static function paidAndConfirmed(Booking $booking, int $amount): self
     {
-        return new self($booking, '[Chờ duyệt] Đơn đã thanh toán', null, [
-            'SePay đã ghi nhận đủ tiền. Đơn đang chờ quản trị viên xác nhận.',
+        return new self($booking, '[Đã thanh toán] Đơn tự xác nhận', null, [
+            'SePay đã ghi nhận đủ tiền và đơn đã được tự động xác nhận. Bạn không cần duyệt.',
         ], ['Số tiền đã nhận' => self::money($amount)], '/admin/bookings', 'Mở quản lý đặt chỗ');
     }
 

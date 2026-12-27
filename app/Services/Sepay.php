@@ -9,6 +9,7 @@ use App\Models\Tour;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
@@ -18,6 +19,9 @@ use function Illuminate\Support\defer;
 
 final class Sepay
 {
+    // The bank's clock may differ from ours, and some banks round the time to the minute.
+    private const CLOCK_MARGIN_MINUTES = 5;
+
     public static function configured(): bool
     {
         return config('services.sepay.enabled') === true && extension_loaded('gd') && self::webhookConfigured();
@@ -123,13 +127,20 @@ final class Sepay
             // Lock in the same order as checkout and VNPAY to serialize changes to available seats.
             $tour = Tour::lockForUpdate()->find($order->tour_id);
             $booking = Booking::where('payment_method', 'sepay')->lockForUpdate()->findOrFail($order->id);
-            if (DB::table('sepay_transfers')->where('sepay_id', $event['id'])->exists()) {
+            // A repeated callback changes nothing, except that a transfer once refused only for its time is
+            // judged again. That lets staff resend it from SePay instead of editing the database.
+            $known = DB::table('sepay_transfers')->where('sepay_id', $event['id'])->first();
+            if ($known && ($known->outcome !== 'outside_window' || (int) $known->booking_id !== $booking->id
+                || (int) $known->amount_vnd !== $event['transferAmount']
+                || !Carbon::parse($known->transferred_at)->equalTo($event['transactionDate']))) {
                 return;
             }
 
             $outcome = self::classify($booking, $tour, $event);
-            DB::table('sepay_transfers')->insert([
-                'sepay_id' => $event['id'],
+            if ($known && $outcome !== 'paid') {
+                return;
+            }
+            DB::table('sepay_transfers')->updateOrInsert(['sepay_id' => $event['id']], [
                 'booking_id' => $booking->id,
                 'amount_vnd' => $event['transferAmount'],
                 'bank_reference' => $event['referenceCode'] ?? null,
@@ -139,8 +150,11 @@ final class Sepay
             ]);
 
             if ($outcome === 'paid') {
+                // The exact amount arrived for an open order, so there is nothing left for staff to decide.
                 $booking->payment_status = 'paid';
+                $booking->status = 'confirmed';
                 $booking->payment_reference = (string) $event['id'];
+                BookingApproval::record($booking, BookingApproval::SYSTEM, 'confirm', 'Tự xác nhận khi SePay báo nhận đủ tiền.');
                 $booking->saveOrFail();
 
                 // Only the first successful transition schedules a receipt. Never hold locks for SMTP.
@@ -152,7 +166,7 @@ final class Sepay
                 ));
                 $amount = $event['transferAmount'];
                 DB::afterCommit(static fn () => BookingMailer::toAdmin($booking, 'sepay_paid_admin',
-                    BookingNoticeMail::readyForApproval($booking, $amount)));
+                    BookingNoticeMail::paidAndConfirmed($booking, $amount)));
             } else {
                 logger()->warning('SePay transfer requires review', [
                     'booking_id' => $booking->id, 'sepay_id' => $event['id'], 'reason' => $outcome,
@@ -201,15 +215,22 @@ final class Sepay
             || $tour?->status !== 'active' || !$booking->departure_date?->gte(today())) {
             return 'not_payable';
         }
-        if (!$booking->sepayDeadline()->isFuture()
-            || $event['transactionDate'] < $booking->created_at->toDateTimeString()
-            || $event['transactionDate'] > now()->toDateTimeString()) {
+        $sent = Carbon::parse($event['transactionDate']);
+        if ($sent->lt($booking->created_at->copy()->subMinutes(self::CLOCK_MARGIN_MINUTES))
+            || $sent->gt(now()->addMinutes(self::CLOCK_MARGIN_MINUTES))) {
+            return 'outside_window';
+        }
+        // The callback can be late, for example while the server was asleep. Money sent in time still
+        // counts when nobody else took the released seats.
+        if (!$booking->sepayDeadline()->isFuture() && ($sent->gte($booking->sepayDeadline())
+            || $tour->remainingSlots($booking->departure_date->toDateString()) < $booking->participants)) {
             return 'outside_window';
         }
         if ($booking->total_price !== $event['transferAmount'].'.00') {
             return 'amount_mismatch';
         }
-        if (self::needsReview($booking)) {
+        if (DB::table('sepay_transfers')->where('booking_id', $booking->id)
+            ->where('sepay_id', '!=', $event['id'])->where('outcome', '!=', 'paid')->exists()) {
             return 'prior_discrepancy';
         }
 

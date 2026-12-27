@@ -15,7 +15,7 @@ class BookingStatusUpdateMail extends Mailable
 
     public $booking;
 
-    public function __construct(Booking $booking)
+    public function __construct(Booking $booking, public bool $customerCancelled = false)
     {
         $this->booking = $booking;
     }
@@ -25,7 +25,7 @@ class BookingStatusUpdateMail extends Mailable
         $subjects = [
             'confirmed' => 'Đặt chỗ đã được xác nhận',
             'completed' => 'Chuyến đi đã hoàn thành',
-            'cancelled' => 'Đặt chỗ đã bị hủy',
+            'cancelled' => $this->customerCancelled ? 'Xác nhận hủy đặt tour' : 'Đặt chỗ đã bị hủy',
             'refunded'  => 'Hoàn tiền thành công',
             'pending'   => 'Cập nhật đặt chỗ',
         ];

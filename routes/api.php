@@ -103,6 +103,7 @@ Route::prefix('v1')->middleware(['auth:sanctum', 'active'])->group(function () {
     Route::get('/bookings/vnpay/{reference}', [VnpayCheckoutController::class, 'result'])->whereAlphaNumeric('reference');
     Route::post('/bookings', [BookingController::class, 'store']);
     Route::post('/bookings/with-passengers', [BookingController::class, 'store'])->name('bookings.passengers');
+    Route::post('/bookings/{id}/cancel', [BookingController::class, 'cancel'])->whereNumber('id');
     Route::get('/bookings/{id}', [BookingController::class, 'show']);
     
     // User review routes

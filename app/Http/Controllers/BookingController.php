@@ -413,6 +413,42 @@ class BookingController extends Controller
         ]);
     }
 
+    public function cancel(Request $request, int $id): JsonResponse
+    {
+        $request->validate(['confirm' => 'required|accepted']);
+        $owner = $request->user()->id;
+        $tourId = Booking::byUser($owner)->findOrFail($id, ['tour_id'])->tour_id;
+        $order = DB::transaction(function () use ($owner, $tourId, $id) {
+            // Serialize against new reservations, office collection and admin decisions.
+            Tour::lockForUpdate()->findOrFail($tourId);
+            $booking = Booking::byUser($owner)->where('tour_id', $tourId)->lockForUpdate()->findOrFail($id);
+            if (!$booking->canCustomerCancel()) {
+                return null;
+            }
+            $booking->status = 'cancelled';
+            $booking->saveOrFail();
+            return $booking;
+        }, 3);
+        if (!$order) {
+            return response()->json(['success' => false,
+                'message' => 'Đơn không còn đủ điều kiện hủy. Chỉ có thể hủy đơn thanh toán trực tiếp chưa thu tiền và còn hạn giữ chỗ.'], 409);
+        }
+
+        // The cancelled status releases seats immediately. Mail failures must not undo it.
+        \Log::info('Customer cancelled office booking', ['booking_id' => $id, 'user_id' => $owner]);
+        try {
+            $order->load(['customers', 'tour', 'selectedHotel', 'user']);
+            $recipient = $order->customers->first()?->email ?: $order->user?->email;
+            if ($recipient) {
+                Mail::to($recipient)->send(new BookingStatusUpdateMail($order, true));
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('Customer cancellation email failed', ['booking_id' => $id]);
+        }
+        return response()->json(['success' => true, 'message' => 'Đã hủy đặt tour và trả chỗ.',
+            'data' => ['id' => $order->id, 'status' => $order->status, 'can_cancel' => false, 'payment_hold' => null]]);
+    }
+
     public function destroy($id)
     {
         Booking::findOrFail($id);
@@ -429,6 +465,9 @@ class BookingController extends Controller
                           ->orderBy('created_at', 'desc')
                           ->paginate($request->get('per_page', 10));
         Sepay::attachStates($bookings->getCollection());
+        foreach ($bookings->getCollection() as $booking) {
+            $booking->setAttribute('can_cancel', $booking->canCustomerCancel());
+        }
         foreach ($bookings->getCollection()->where('payment_method', 'vnpay') as $booking) {
             $booking->setAttribute('vnpay_available', Vnpay::checkoutEnabled());
         }

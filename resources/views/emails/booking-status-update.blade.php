@@ -32,13 +32,15 @@
         ],
         'cancelled' => [
             'emoji'   => '❌',
-            'title'   => 'Đặt chỗ đã bị hủy',
-            'sub'     => 'Rất tiếc vì sự bất tiện này',
+            'title'   => ($customerCancelled ?? false) ? 'Đã hủy đặt tour' : 'Đặt chỗ đã bị hủy',
+            'sub'     => ($customerCancelled ?? false) ? 'Theo yêu cầu của bạn' : 'Rất tiếc vì sự bất tiện này',
             'bg1'     => '#FEE2E2',
             'bg2'     => '#FECACA',
             'border'  => '#FCA5A5',
             'text'    => '#991B1B',
-            'message' => 'Đặt chỗ của bạn đã được hủy. Nếu bạn đã thanh toán, chúng tôi sẽ liên hệ về quy trình hoàn tiền trong vòng 3-5 ngày làm việc.',
+            'message' => ($customerCancelled ?? false)
+                ? 'TourBook đã trả toàn bộ chỗ trong đơn này. Bạn không cần thanh toán tại văn phòng.'
+                : 'Đặt chỗ của bạn đã được hủy. Nếu bạn đã thanh toán, chúng tôi sẽ liên hệ về quy trình hoàn tiền trong vòng 3-5 ngày làm việc.',
         ],
         'refunded' => [
             'emoji'   => '💵',
@@ -152,7 +154,7 @@
                 </tr>
 
                 {{-- ADMIN NOTE (if cancelled) --}}
-                @if($booking->status === 'cancelled' && !empty($booking->notes))
+                @if(!($customerCancelled ?? false) && $booking->status === 'cancelled' && !empty($booking->notes))
                 <tr>
                     <td style="padding:20px 32px 0;">
                         <div style="background-color:#FEE2E2; border-left:4px solid #EF4444; border-radius:8px; padding:14px 16px;">

@@ -113,6 +113,16 @@ class Booking extends Model
         return $this->departure_date ? $end->min($this->departure_date->copy()->addDay()) : $end;
     }
 
+    public function canCustomerCancel(): bool
+    {
+        return $this->payment_method === 'office'
+            && $this->status === 'pending'
+            && $this->payment_status === 'pending'
+            && blank($this->payment_reference)
+            && $this->departure_date?->gte(today())
+            && $this->holdDeadline()?->isFuture();
+    }
+
     public function holdDeadline(): ?\Illuminate\Support\Carbon
     {
         if ($this->status !== 'pending' || !in_array($this->payment_status, ['pending', 'failed'], true)

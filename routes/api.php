@@ -146,6 +146,7 @@ Route::prefix('v1/admin')->middleware(['auth:sanctum', 'active', 'admin'])->grou
     // Booking management
     Route::get('/bookings/statistics', [BookingController::class, 'statistics']);
     Route::get('/bookings/passengers', [BookingController::class, 'passengers']);
+    Route::get('/bookings/reconciliation', [BookingController::class, 'reconciliation']);
     Route::apiResource('bookings', BookingController::class);
     
     // Review management

@@ -82,6 +82,39 @@ class BookingController extends Controller
         ]);
     }
 
+    // Read-only. Include successful transfers in totals for orders with extra payments.
+    public function reconciliation(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'code' => 'nullable|string|max:50',
+            'page' => 'sometimes|integer|min:1|max:1000000',
+        ]);
+        $orders = DB::table('sepay_transfers as t')
+            ->join('bookings as b', 'b.id', '=', 't.booking_id')
+            ->where('b.payment_method', 'sepay')
+            ->when($filters['code'] ?? null, fn ($q, $code) => $q->where('b.booking_code', strtoupper(trim($code))))
+            ->where('t.outcome', '!=', 'paid')
+            ->groupBy('b.id', 'b.booking_code', 'b.total_price')
+            ->select('b.id', 'b.booking_code', 'b.total_price')
+            ->orderByRaw('MAX(t.created_at) DESC')->orderByDesc('b.id')
+            ->simplePaginate(10);
+
+        $transfers = DB::table('sepay_transfers')
+            ->whereIn('booking_id', $orders->getCollection()->pluck('id'))
+            ->orderByDesc('transferred_at')->orderByDesc('sepay_id')
+            ->get(['booking_id', 'sepay_id', 'amount_vnd', 'outcome', 'bank_reference', 'transferred_at'])
+            ->groupBy('booking_id');
+        foreach ($orders as $order) {
+            $order->transfers = $transfers->get($order->id, collect());
+            $order->received = $order->transfers->sum('amount_vnd');
+            foreach ($order->transfers as $transfer) {
+                $transfer->sepay_id = (string) $transfer->sepay_id;
+            }
+        }
+        return response()->json(['success' => true, 'data' => $orders->items(), 'has_more' => $orders->hasMorePages()])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     // Admin-only departure list, independent of the bookings page size.
     public function passengers(Request $request): JsonResponse
     {

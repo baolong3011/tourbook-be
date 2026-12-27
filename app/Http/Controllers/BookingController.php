@@ -92,7 +92,7 @@ class BookingController extends Controller
         $orders = DB::table('sepay_transfers as t')
             ->join('bookings as b', 'b.id', '=', 't.booking_id')
             ->where('b.payment_method', 'sepay')
-            ->when($filters['code'] ?? null, fn ($q, $code) => $q->where('b.booking_code', strtoupper(trim($code))))
+            ->when(isset($filters['code']), fn ($q) => $q->where('b.booking_code', strtoupper(trim($filters['code']))))
             ->where('t.outcome', '!=', 'paid')
             ->groupBy('b.id', 'b.booking_code', 'b.total_price')
             ->select('b.id', 'b.booking_code', 'b.total_price')
@@ -495,7 +495,7 @@ class BookingController extends Controller
 
         $bookings = Booking::with(['tour', 'selectedHotel', 'customers', 'latestAttempt', 'reviewAttempt'])
                           ->byUser($userId)
-                          ->orderBy('created_at', 'desc')
+                          ->orderBy('created_at', 'desc')->orderByDesc('id')
                           ->paginate($request->get('per_page', 10));
         Sepay::attachStates($bookings->getCollection());
         foreach ($bookings->getCollection() as $booking) {

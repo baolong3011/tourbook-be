@@ -127,20 +127,13 @@ final class Sepay
             // Lock in the same order as checkout and VNPAY to serialize changes to available seats.
             $tour = Tour::lockForUpdate()->find($order->tour_id);
             $booking = Booking::where('payment_method', 'sepay')->lockForUpdate()->findOrFail($order->id);
-            // A repeated callback changes nothing, except that a transfer once refused only for its time is
-            // judged again. That lets staff resend it from SePay instead of editing the database.
-            $known = DB::table('sepay_transfers')->where('sepay_id', $event['id'])->first();
-            if ($known && ($known->outcome !== 'outside_window' || (int) $known->booking_id !== $booking->id
-                || (int) $known->amount_vnd !== $event['transferAmount']
-                || !Carbon::parse($known->transferred_at)->equalTo($event['transactionDate']))) {
+            if (DB::table('sepay_transfers')->where('sepay_id', $event['id'])->exists()) {
                 return;
             }
 
             $outcome = self::classify($booking, $tour, $event);
-            if ($known && $outcome !== 'paid') {
-                return;
-            }
-            DB::table('sepay_transfers')->updateOrInsert(['sepay_id' => $event['id']], [
+            DB::table('sepay_transfers')->insert([
+                'sepay_id' => $event['id'],
                 'booking_id' => $booking->id,
                 'amount_vnd' => $event['transferAmount'],
                 'bank_reference' => $event['referenceCode'] ?? null,
@@ -150,23 +143,7 @@ final class Sepay
             ]);
 
             if ($outcome === 'paid') {
-                // The exact amount arrived for an open order, so there is nothing left for staff to decide.
-                $booking->payment_status = 'paid';
-                $booking->status = 'confirmed';
-                $booking->payment_reference = (string) $event['id'];
-                BookingApproval::record($booking, BookingApproval::SYSTEM, 'confirm', 'Tự xác nhận khi SePay báo nhận đủ tiền.');
-                $booking->saveOrFail();
-
-                // Only the first successful transition schedules a receipt. Never hold locks for SMTP.
-                $bookingId = $booking->id;
-                $transferId = $event['id'];
-                DB::afterCommit(static fn () => defer(
-                    static fn () => self::sendReceipt($bookingId, $transferId),
-                    always: true,
-                ));
-                $amount = $event['transferAmount'];
-                DB::afterCommit(static fn () => BookingMailer::toAdmin($booking, 'sepay_paid_admin',
-                    BookingNoticeMail::paidAndConfirmed($booking, $amount)));
+                self::settle($booking, $event, BookingApproval::SYSTEM, 'Tự xác nhận khi SePay báo nhận đủ tiền.');
             } else {
                 logger()->warning('SePay transfer requires review', [
                     'booking_id' => $booking->id, 'sepay_id' => $event['id'], 'reason' => $outcome,
@@ -178,6 +155,55 @@ final class Sepay
                 });
             }
         }, 3);
+    }
+
+    // SePay does not send a delivered callback again, so staff judge the saved transfer by the current rules.
+    // Only a single transfer refused for its time qualifies. Staff cannot override the rules here.
+    public static function recheck(int $bookingId, int $adminId): bool
+    {
+        $order = Booking::where('payment_method', 'sepay')->findOrFail($bookingId);
+
+        return DB::transaction(function () use ($order, $adminId) {
+            $tour = Tour::lockForUpdate()->find($order->tour_id);
+            $booking = Booking::where('payment_method', 'sepay')->lockForUpdate()->findOrFail($order->id);
+            $transfers = DB::table('sepay_transfers')->where('booking_id', $booking->id)->get();
+            if ($transfers->count() !== 1 || $transfers[0]->outcome !== 'outside_window') {
+                return false;
+            }
+            $event = [
+                'id' => (int) $transfers[0]->sepay_id,
+                'transferAmount' => (int) $transfers[0]->amount_vnd,
+                'transactionDate' => (string) $transfers[0]->transferred_at,
+            ];
+            if (self::classify($booking, $tour, $event) !== 'paid') {
+                return false;
+            }
+            DB::table('sepay_transfers')->where('sepay_id', $event['id'])->update(['outcome' => 'paid']);
+            self::settle($booking, $event, $adminId, 'Xét lại giao dịch SePay #'.$event['id'].': đủ tiền, đúng hạn.');
+
+            return true;
+        }, 3);
+    }
+
+    // The exact amount arrived for an open order, so there is nothing left for staff to decide.
+    private static function settle(Booking $booking, array $event, int $actor, string $reason): void
+    {
+        $booking->payment_status = 'paid';
+        $booking->status = 'confirmed';
+        $booking->payment_reference = (string) $event['id'];
+        BookingApproval::record($booking, $actor, 'confirm', $reason);
+        $booking->saveOrFail();
+
+        // Only the first successful transition schedules a receipt. Never hold locks for SMTP.
+        $bookingId = $booking->id;
+        $transferId = $event['id'];
+        DB::afterCommit(static fn () => defer(
+            static fn () => self::sendReceipt($bookingId, $transferId),
+            always: true,
+        ));
+        $amount = $event['transferAmount'];
+        DB::afterCommit(static fn () => BookingMailer::toAdmin($booking, 'sepay_paid_admin',
+            BookingNoticeMail::paidAndConfirmed($booking, $amount)));
     }
 
     private static function sendReceipt(int $bookingId, int $transferId): void

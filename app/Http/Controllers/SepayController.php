@@ -47,6 +47,19 @@ class SepayController extends Controller
         return response()->json(['success' => true]);
     }
 
+    public function recheck(Request $request, int $id): JsonResponse
+    {
+        if (!Sepay::recheck($id, $request->user()->id)) {
+            $booking = Booking::findOrFail($id);
+            if (Sepay::state($booking) === 'paid') {
+                return response()->json(['success' => true, 'message' => 'Đơn này đã được ghi nhận thanh toán trước đó.']);
+            }
+            return response()->json(['success' => false, 'message' => 'Chưa thể xác nhận: tiền phải đủ, chuyển trong thời gian giữ chỗ và tour còn chỗ. Hãy đối chiếu sao kê và liên hệ khách.'], 409);
+        }
+
+        return response()->json(['success' => true, 'message' => 'Đã ghi nhận thanh toán và xác nhận đơn.']);
+    }
+
     public function options(Request $request): JsonResponse
     {
         return response()->json(['success' => true, 'data' => [

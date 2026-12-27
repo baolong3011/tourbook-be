@@ -1,0 +1,24 @@
+# Render free hosting sleeps after about 15 minutes without a request.
+name: Keep API awake
+
+on:
+  schedule:
+    - cron: '4,14,24,34,44,54 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/keep-awake.yml']
+
+permissions: {}
+
+concurrency:
+  group: keep-awake
+  cancel-in-progress: true
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call the health endpoint
+        run: curl -fsS -o /dev/null --max-time 90 --retry 2 --retry-delay 10 --retry-all-errors -w '%{http_code} %{time_total}s\n' https://tourbook-api-zue1.onrender.com/up

@@ -28,7 +28,7 @@
             'bg2'     => '#BFDBFE',
             'border'  => '#93C5FD',
             'text'    => '#1E40AF',
-            'message' => 'Cảm ơn bạn đã đồng hành cùng TourBook trong chuyến đi này. Đừng quên để lại đánh giá để giúp cộng đồng nhé!',
+            'message' => 'Cảm ơn bạn đã đồng hành cùng TourBook trong chuyến đi này.',
         ],
         'cancelled' => [
             'emoji'   => '❌',
@@ -40,7 +40,7 @@
             'text'    => '#991B1B',
             'message' => ($customerCancelled ?? false)
                 ? 'TourBook đã trả toàn bộ chỗ trong đơn này. Bạn không cần thanh toán tại văn phòng.'
-                : 'Đặt chỗ của bạn đã được hủy. Nếu bạn đã thanh toán, chúng tôi sẽ liên hệ về quy trình hoàn tiền trong vòng 3-5 ngày làm việc.',
+                : 'TourBook không thể tiếp nhận đơn này và đã trả chỗ. Đơn chưa ghi nhận thanh toán, vui lòng không chuyển tiền cho đơn này.',
         ],
         'refunded' => [
             'emoji'   => '💵',
@@ -154,29 +154,12 @@
                 </tr>
 
                 {{-- ADMIN NOTE (if cancelled) --}}
-                @if(!($customerCancelled ?? false) && $booking->status === 'cancelled' && !empty($booking->notes))
+                @if($booking->status === 'cancelled' && !empty($reason))
                 <tr>
                     <td style="padding:20px 32px 0;">
                         <div style="background-color:#FEE2E2; border-left:4px solid #EF4444; border-radius:8px; padding:14px 16px;">
                             <div style="font-size:12px; font-weight:700; color:#991B1B; margin-bottom:6px;">📝 Lý do từ TourBook</div>
-                            <div style="font-size:13px; color:#7F1D1D; line-height:1.6;">{{ $booking->notes }}</div>
-                        </div>
-                    </td>
-                </tr>
-                @endif
-
-                {{-- REVIEW CTA (if completed) --}}
-                @if($booking->status === 'completed')
-                <tr>
-                    <td style="padding:24px 32px 0; text-align:center;">
-                        <div style="background: linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%); border:1px solid #FCD34D; border-radius:12px; padding:18px;">
-                            <div style="font-size:14px; font-weight:800; color:#92400E; margin-bottom:6px;">⭐ Đánh giá trải nghiệm</div>
-                            <div style="font-size:12px; color:#92400E; margin-bottom:12px;">
-                                Chia sẻ cảm nhận để giúp cộng đồng chọn tour tốt hơn
-                            </div>
-                            <a href="{{ config('app.frontend_url') }}/my-bookings" style="display:inline-block; background-color:#F59E0B; color:#ffffff; text-decoration:none; padding:10px 24px; border-radius:999px; font-size:12px; font-weight:700;">
-                                Viết đánh giá ngay
-                            </a>
+                            <div style="font-size:13px; color:#7F1D1D; line-height:1.6;">{{ $reason }}</div>
                         </div>
                     </td>
                 </tr>
@@ -196,8 +179,8 @@
                     <td style="padding:32px 32px 0;">
                         <div style="background-color:#F8FAFC; border-radius:12px; padding:18px 20px; text-align:center;">
                             <div style="font-size:13px; color:#64748B; line-height:1.7;">
-                                Có câu hỏi? Liên hệ <a href="tel:19001234" style="color:#0194f3; text-decoration:none; font-weight:700;">1900 1234</a> hoặc
-                                <a href="mailto:support@tourbook.com" style="color:#0194f3; text-decoration:none; font-weight:700;">support@tourbook.com</a>
+                                Có câu hỏi? Liên hệ <a href="tel:0358201921" style="color:#0194f3; text-decoration:none; font-weight:700;">0358201921</a> hoặc
+                                <a href="mailto:{{ config('mail.from.address') }}" style="color:#0194f3; text-decoration:none; font-weight:700;">{{ config('mail.from.address') }}</a>
                             </div>
                         </div>
                     </td>

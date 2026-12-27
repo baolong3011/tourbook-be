@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Mail\BookingNoticeMail;
 use App\Mail\SepayReceiptMail;
 use App\Models\Booking;
 use App\Models\Tour;
@@ -150,10 +151,18 @@ final class Sepay
                     static fn () => self::sendReceipt($bookingId, $transferId),
                     always: true,
                 ));
+                $amount = $event['transferAmount'];
+                DB::afterCommit(static fn () => BookingMailer::toAdmin($booking, 'sepay_paid_admin',
+                    BookingNoticeMail::readyForApproval($booking, $amount)));
             } else {
                 logger()->warning('SePay transfer requires review', [
                     'booking_id' => $booking->id, 'sepay_id' => $event['id'], 'reason' => $outcome,
                 ]);
+                DB::afterCommit(static function () use ($booking, $event, $outcome) {
+                    BookingMailer::toCustomer($booking, 'sepay_review', BookingNoticeMail::paymentReview($booking, $event));
+                    BookingMailer::toAdmin($booking, 'sepay_review_admin',
+                        BookingNoticeMail::paymentReviewForAdmin($booking, $event, $outcome));
+                });
             }
         }, 3);
     }

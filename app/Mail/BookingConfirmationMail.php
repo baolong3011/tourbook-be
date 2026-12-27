@@ -30,7 +30,7 @@ class BookingConfirmationMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'Xác nhận đặt tour - ' . $this->booking->booking_code,
+            subject: 'Đã nhận yêu cầu đặt tour - ' . $this->booking->booking_code,
         );
     }
 

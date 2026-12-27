@@ -5,16 +5,17 @@ namespace App\Http\Controllers;
 use App\Models\Booking;
 use App\Models\Tour;
 use App\Services\BookingApproval;
+use App\Services\BookingMailer;
 use App\Services\Vnpay;
 use App\Services\Sepay;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 use App\Mail\BookingConfirmationMail;
+use App\Mail\BookingNoticeMail;
 use App\Mail\BookingStatusUpdateMail;
 use App\Mail\NewBookingAdminMail;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 class BookingController extends Controller
@@ -227,41 +228,8 @@ class BookingController extends Controller
 
             \Log::info('Booking created successfully:', ['booking_id' => $booking->id]);
 
-            // Send confirmation email AFTER response is returned to client
-            // (avoid blocking the booking response on slow SMTP)
-            $customerEmail = $request->customers[0]['email'] ?? null;
-            $bookingId = $booking->id;
-            // Admin email — đổi ở config('app.admin_email') hoặc giữ default
-            $adminEmail = config('app.admin_email', 'admin@tourbook.com');
-
-            app()->terminating(function () use ($customerEmail, $adminEmail, $bookingId) {
-                try {
-                    $b = Booking::with(['user', 'tour', 'selectedHotel', 'customers'])->find($bookingId);
-                    if (!$b) return;
-
-                    // 1) Send confirmation to customer
-                    if ($customerEmail) {
-                        try {
-                            Mail::to($customerEmail)->send(new BookingConfirmationMail($b));
-                            \Log::info('Confirmation email sent to:', ['email' => $customerEmail]);
-                        } catch (\Throwable $e) {
-                            \Log::error('Failed to send confirmation email:', ['error' => $e->getMessage()]);
-                        }
-                    }
-
-                    // 2) Send notification to admin
-                    if ($adminEmail) {
-                        try {
-                            Mail::to($adminEmail)->send(new NewBookingAdminMail($b));
-                            \Log::info('Admin notification sent to:', ['email' => $adminEmail]);
-                        } catch (\Throwable $e) {
-                            \Log::error('Failed to send admin notification:', ['error' => $e->getMessage()]);
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    \Log::error('Email pipeline error:', ['error' => $e->getMessage()]);
-                }
-            });
+            BookingMailer::toCustomer($booking, 'created', new BookingConfirmationMail($booking));
+            BookingMailer::toAdmin($booking, 'created_admin', new NewBookingAdminMail($booking));
 
             return response()->json([
                 'success' => true,
@@ -415,28 +383,19 @@ class BookingController extends Controller
             $booking->payment_status = $newPayment;
             BookingApproval::record($booking, $request->user()->id, $action, $reason);
             $booking->save();
-            return [$booking, $old, $new];
+            return [$booking, $action, $reason];
         }, 3);
         if ($change instanceof JsonResponse) {
             return $change;
         }
-        [$booking, $oldStatus, $newStatus] = $change;
+        [$booking, $action, $reason] = $change;
 
         $booking->load(['user', 'tour', 'selectedHotel', 'customers']);
 
-        // Gửi email thông báo cho khách KHI status đổi sang confirmed/cancelled/completed/refunded
-        $shouldNotify = ['confirmed', 'cancelled', 'completed', 'refunded'];
-        if ($oldStatus !== $newStatus && in_array($newStatus, $shouldNotify, true)) {
-            // Ưu tiên customer email, fallback user email
-            $recipientEmail = $booking->customers->first()->email ?? ($booking->user->email ?? null);
-            if ($recipientEmail) {
-                try {
-                    Mail::to($recipientEmail)->send(new BookingStatusUpdateMail($booking));
-                    \Log::info('Status update email sent:', ['email' => $recipientEmail, 'status' => $newStatus]);
-                } catch (\Throwable $e) {
-                    \Log::warning('Status update email failed:', ['error' => $e->getMessage()]);
-                }
-            }
+        if ($action === 'collect') {
+            BookingMailer::toCustomer($booking, 'office_paid', BookingNoticeMail::officeReceipt($booking));
+        } else {
+            BookingMailer::toCustomer($booking, $booking->status, new BookingStatusUpdateMail($booking, reason: $reason));
         }
 
         return response()->json([
@@ -469,15 +428,8 @@ class BookingController extends Controller
 
         // The cancelled status releases seats immediately. Mail failures must not undo it.
         \Log::info('Customer cancelled office booking', ['booking_id' => $id, 'user_id' => $owner]);
-        try {
-            $order->load(['customers', 'tour', 'selectedHotel', 'user']);
-            $recipient = $order->customers->first()?->email ?: $order->user?->email;
-            if ($recipient) {
-                Mail::to($recipient)->send(new BookingStatusUpdateMail($order, true));
-            }
-        } catch (\Throwable $e) {
-            \Log::warning('Customer cancellation email failed', ['booking_id' => $id]);
-        }
+        $order->load(['customers', 'tour', 'selectedHotel', 'user']);
+        BookingMailer::toCustomer($order, 'customer_cancelled', new BookingStatusUpdateMail($order, true));
         return response()->json(['success' => true, 'message' => 'Đã hủy đặt tour và trả chỗ.',
             'data' => ['id' => $order->id, 'status' => $order->status, 'can_cancel' => false, 'payment_hold' => null]]);
     }

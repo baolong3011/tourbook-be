@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <title>Xác nhận đặt tour - {{ $booking->booking_code }}</title>
+    <title>Đã nhận yêu cầu đặt tour - {{ $booking->booking_code }}</title>
 </head>
 <body style="margin:0; padding:0; background-color:#f4f6f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, Helvetica, sans-serif; color:#0F172A; line-height:1.5; -webkit-text-size-adjust:100%;">
 
@@ -31,7 +31,7 @@
                         <div style="background: linear-gradient(135deg, #ECFDF5 0%, #D1FAE5 100%); border:1px solid #A7F3D0; border-radius:12px; padding:20px; text-align:center;">
                             <div style="font-size:36px; line-height:1; margin-bottom:8px;">🎉</div>
                             <div style="font-size:20px; font-weight:800; color:#065F46; margin-bottom:4px;">
-                                {{ in_array($booking->payment_method ?? null, ['vnpay', 'sepay'], true) ? 'Đã tiếp nhận yêu cầu đặt tour' : 'Đặt tour thành công!' }}
+                                Đã nhận yêu cầu đặt tour
                             </div>
                             <div style="font-size:13px; color:#047857;">
                                 Mã đặt chỗ
@@ -51,6 +51,7 @@
                         </p>
                         <p style="margin:0; font-size:14px; color:#64748B; line-height:1.6;">
                             Cảm ơn bạn đã đặt tour tại <strong>TourBook</strong>. Dưới đây là thông tin chi tiết về chuyến đi của bạn.
+                            Đơn đang chờ xác nhận. TourBook sẽ gửi email riêng khi nhận thanh toán và khi xác nhận đơn.
                             Vui lòng kiểm tra kỹ và liên hệ với chúng tôi nếu cần điều chỉnh.
                         </p>
                         @if ($booking->payment_hold ?? null)

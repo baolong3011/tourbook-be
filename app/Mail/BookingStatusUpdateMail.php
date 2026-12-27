@@ -15,7 +15,7 @@ class BookingStatusUpdateMail extends Mailable
 
     public $booking;
 
-    public function __construct(Booking $booking, public bool $customerCancelled = false)
+    public function __construct(Booking $booking, public bool $customerCancelled = false, public ?string $reason = null)
     {
         $this->booking = $booking;
     }
